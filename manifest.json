@@ -2,19 +2,21 @@
   "schemaVersion": 1,
   "id": "gabenavarro.taskbar",
   "name": "Taskbar",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": "Gabriel Navarro",
   "license": "MIT",
-  "description": "Windows 10-inspired slim unified taskbar with virtual desktop isolation and zero-copy live GPU hover previews.",
-  "kinds": ["bar-widget"],
+  "description": "Windows 10-inspired slim unified taskbar and Task View overlay with virtual desktop isolation, live GPU previews, and workspace drag-and-drop.",
+  "kinds": ["bar-widget", "overlay"],
+  "keepLoaded": true,
   "entryPoints": {
-    "barWidget": "BarWidget.qml"
+    "barWidget": "BarWidget.qml",
+    "overlay": "TaskViewOverlay.qml"
   },
   "barWidget": {
     "displayName": "Taskbar",
-    "description": "Pinned and active-workspace apps in the Omarchy bar with live GPU hover previews.",
+    "description": "Pinned and active-workspace apps (or Task View launcher button) in the Omarchy bar.",
     "category": "Compositor",
-    "aliases": ["taskbar", "apps"],
+    "aliases": ["taskbar", "apps", "taskview"],
     "allowMultiple": true,
     "defaultSection": "center",
     "defaults": {
@@ -32,9 +34,9 @@
         "key": "role",
         "type": "enum",
         "label": "Widget role",
-        "options": ["apps"],
+        "options": ["apps", "taskview"],
         "defaultValue": "apps",
-        "description": "Display mode for this taskbar instance."
+        "description": "Display mode for this widget instance (apps strip or Task View button)."
       },
       {
         "key": "iconSize",

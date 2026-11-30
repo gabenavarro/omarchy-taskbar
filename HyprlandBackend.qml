@@ -13,6 +13,7 @@ Item {
   visible: false
 
   property var screen: null
+  property bool captureBaseOpacity: true
 
   readonly property var monitor: screen ? Hyprland.monitorFor(screen) : Hyprland.focusedMonitor
   readonly property string monitorName: monitor ? String(monitor.name || "") : ""
@@ -125,7 +126,7 @@ Item {
     endPeek(false)
     if (activeWorkspaceId >= 1) {
       readMode(activeWorkspaceId, false)
-      basePropsTimer.restart()
+      if (captureBaseOpacity) basePropsTimer.restart()
     }
   }
 
@@ -234,9 +235,40 @@ Item {
     return isFinite(num) && Math.floor(num) === num && num >= 1 ? num : -1
   }
 
+  function validMonitorName(name) {
+    var clean = String(name || "").trim()
+    return /^[A-Za-z0-9._-]+$/.test(clean) ? clean : ""
+  }
+
   function dispatch(luaExpr, rawExpr) {
     var expr = Hyprland.usingLua ? luaExpr : rawExpr
     if (expr) Hyprland.dispatch(expr)
+  }
+
+  function ensureModesForWorkspaces(ids) {
+    if (!Array.isArray(ids)) return
+    for (var i = 0; i < ids.length; i++) {
+      var ws = validWorkspaceId(ids[i])
+      if (ws >= 1) readMode(ws, false)
+    }
+  }
+
+  function refreshAll() {
+    Hyprland.refreshMonitors()
+    Hyprland.refreshWorkspaces()
+    Hyprland.refreshToplevels()
+  }
+
+  function focusWorkspace(workspaceId) {
+    var ws = validWorkspaceId(workspaceId)
+    if (ws < 1) return
+    var mon = validMonitorName(monitorName)
+    if (Hyprland.usingLua && blockOf(ws) === block && mon !== "") {
+      Hyprland.dispatch("o.workspaces.focus(" + slotOf(ws) + ", \"" + mon + "\")")
+    } else {
+      dispatch("hl.dsp.focus({ workspace = \"" + ws + "\" })", "workspace " + ws)
+    }
+    scheduleRefresh(true, true)
   }
 
   // Normalized list of windows across workspaces.
@@ -290,6 +322,22 @@ Item {
         focusHistoryID: ipc.focusHistoryID !== undefined ? Number(ipc.focusHistoryID) : 9999,
         tags: tags,
         wayland: wayland
+      })
+    }
+    return out
+  }
+
+  readonly property var rawWorkspaces: {
+    var list = Hyprland.workspaces.values || []
+    var out = []
+    for (var i = 0; i < list.length; i++) {
+      var ws = list[i]
+      if (!ws || ws.id < 1) continue
+      out.push({
+        id: ws.id,
+        name: String(ws.name || ""),
+        monitorName: ws.monitor ? String(ws.monitor.name || "") : "",
+        active: ws.id === root.activeWorkspaceId
       })
     }
     return out
@@ -370,6 +418,8 @@ Item {
       )
       if (pendingNoAnimAddresses.indexOf(addr) === -1) pendingNoAnimAddresses.push(addr)
       restoreAnimTimer.restart()
+    } else if (win.workspaceId >= 1 && win.workspaceId !== root.activeWorkspaceId && blockOf(win.workspaceId) === block) {
+      focusWorkspace(win.workspaceId)
     }
 
     dispatch(
@@ -463,7 +513,7 @@ Item {
   property var basePropsPendingAddrs: []
 
   onRawWindowsChanged: {
-    if (!peekWindow) basePropsTimer.restart()
+    if (captureBaseOpacity && !peekWindow) basePropsTimer.restart()
   }
 
   Timer {
@@ -510,7 +560,7 @@ Item {
   }
 
   function captureBaseProps() {
-    if (peekWindow || basePropsProc.running) return
+    if (!captureBaseOpacity || peekWindow || basePropsProc.running) return
     var addrs = []
     var batch = []
     var list = rawWindows

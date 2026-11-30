@@ -2,9 +2,11 @@
 
 A Windows 10-inspired unified slim taskbar and Task View for [Omarchy](https://omarchy.org/) and Wayland compositors, built on [Quickshell](https://quickshell.outfoxxed.me/).
 
-## Features (Milestone 1)
+## Features
 
-- **Unified Slim Taskbar (`gabenavarro.taskbar`)**: Replaces Omarchy's separate floating dock inside the slim top/bottom/side bar across tiled, scrolling, and floating workspaces.
+### Unified Slim Taskbar (Milestone 1)
+
+- **Unified Slim Taskbar (`gabenavarro.taskbar`, `role: "apps"`)**: Replaces Omarchy's separate floating dock inside the slim top/bottom/side bar across tiled, scrolling, and floating workspaces.
 - **Virtual Desktop Isolation**: Shows pinned apps and running/minimized windows belonging to the active workspace.
 - **Windows 10 Click Semantics**:
   - **Left-click** an idle pinned app: launches a new instance on the current workspace.
@@ -18,20 +20,43 @@ A Windows 10-inspired unified slim taskbar and Task View for [Omarchy](https://o
   - Hovering any window card in the preview dropdown activates **Aero Peek**: dims other windows on the workspace, raises hidden floating windows to the top, and draws a click-through accent spotlight frame around the hovered window.
 - **Zero-Copy Live GPU Hover Previews**: Uses Wayland DMA-BUF (`ScreencopyView`) to display live window thumbnails on hover with inline close buttons.
 
+### Task View Overlay (Milestone 2)
+
+- **Task View Bar Button & `Super + Tab`**: Toggle the per-monitor fullscreen blurred Task View overlay from a dedicated bar button (`role: "taskview"`) or keyboard shortcut.
+- **Top Workspace Strip**: Displays occupied and active workspaces in each monitor's 10-slot block alongside a **`+ New`** card. Hover to inspect another workspace's windows without leaving Task View, or click to jump directly.
+- **Live Window Grid**: Responsive, aspect-preserving live GPU (`ScreencopyView`) window cards (with clean icon/title fallbacks for minimized windows), hover **`×`** / middle-click close, and click-to-focus.
+- **Drag-and-Drop Window Moving**: Drag any window card onto a workspace card or **`+ New`** in the top strip to move it silently (`movetoworkspacesilent`).
+- **Full Keyboard Navigation**:
+  - `Arrows` / `hjkl`: Move window selection in the grid
+  - `Tab` / `Shift+Tab`: Cycle workspaces
+  - `1`–`9` / `0`: Inspect or jump to workspace slot 1–10
+  - `N` / `+`: Open the next free workspace (`+ New`)
+  - `Enter`: Focus the selected window (or switch to empty workspace)
+  - `Delete` / `Backspace`: Close the selected window
+  - `Esc` / `Super+Tab`: Exit Task View
+
 ## Installation (Omarchy)
 
 ```bash
 omarchy plugin add https://github.com/gabenavarro/omarchy-taskbar.git --enable
 ```
 
-Optional recommended setup for a Windows 10-inspired top bar with centered apps and right-aligned clock:
+Optional recommended setup for a Windows 10-inspired top bar with Task View, centered apps, and right-aligned clock:
 
 1. Disable the separate floating dock:
    ```bash
    omarchy plugin disable omarchy.dock
    ```
-2. Place `gabenavarro.taskbar` in `bar.layout.center` and `omarchy.clock` in `bar.layout.right` in `~/.config/omarchy/shell.json`.
+2. In `~/.config/omarchy/shell.json`, place `{ "id": "gabenavarro.taskbar", "role": "taskview" }` in `bar.layout.left` (beside `omarchy.workspaces`), `{ "id": "gabenavarro.taskbar", "role": "apps" }` in `bar.layout.center`, and `omarchy.clock` at the end of `bar.layout.right`.
 3. Optionally create `~/.config/omarchy/themed/shell.toml.tpl` with `size-horizontal = 30` (under `[bar]`) and re-apply your theme (`omarchy theme set "$(omarchy theme current)"`) for a 30px bar.
+4. Bind `Super + Tab` to toggle Task View in `~/.config/hypr/bindings.lua` and disable compositor layer animation in `~/.config/hypr/hyprland.lua`:
+   ```lua
+   -- ~/.config/hypr/bindings.lua
+   o.rebind("SUPER + TAB", "Task View", { panel = "gabenavarro.taskbar" })
+
+   -- ~/.config/hypr/hyprland.lua
+   hl.layer_rule({ match = { namespace = "^omarchy-taskbar-taskview$" }, no_anim = true, animation = "none" })
+   ```
 
 ## Configuration
 
@@ -55,6 +80,7 @@ Per-widget options in `~/.config/omarchy/shell.json`:
 
 | Key | Default | Description |
 |---|---|---|
+| `role` | `"apps"` | Widget display mode: `"apps"` (taskbar strip) or `"taskview"` (Task View launcher button) |
 | `iconSize` | `19` | Icon size in logical pixels (`14–28`, auto-clamped to bar thickness) |
 | `hoverDelayMs` | `240` | Hover delay in ms before live thumbnail preview opens |
 | `showHoverPreviews` | `true` | Enable/disable live GPU hover preview popups |
@@ -69,13 +95,13 @@ Validate the Omarchy plugin manifest and run unit tests:
 
 ```bash
 omarchy plugin validate .
-node --test tests/taskbar-model.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## Roadmap
 
 - [x] **Milestone 1**: Unified slim taskbar bar widget (`gabenavarro.taskbar`) with live GPU hover previews
-- [ ] **Milestone 2**: Task View button + fullscreen blurred `Super + Tab` overlay with workspace strip & drag-and-drop
+- [x] **Milestone 2**: Task View button + fullscreen blurred `Super + Tab` overlay with workspace strip & drag-and-drop
 - [ ] **Milestone 3**: Atomic Hyprland workspace reordering (`change_id`), double-click workspace rename, and off-workspace snapshot cache
 - [ ] **Milestone 4**: Cross-compositor adapters (Niri, Sway, generic Wayland) for public Linux distribution
 

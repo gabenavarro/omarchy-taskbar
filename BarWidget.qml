@@ -11,6 +11,11 @@ BarWidget {
   id: root
 
   readonly property string role: String(setting("role", "apps"))
+  readonly property bool isTaskViewRole: role === "taskview"
+  readonly property bool taskViewOpen: isTaskViewRole && root.bar && root.bar.shell
+    && typeof root.bar.shell.isPluginOpen === "function"
+    ? root.bar.shell.isPluginOpen("gabenavarro.taskbar") === true
+    : false
   readonly property int configuredIconSize: Math.max(14, Math.min(28, Number(setting("iconSize", 19)) || 19))
   readonly property int effectiveIconSize: Math.min(configuredIconSize, Math.max(14, barSize - 8))
   readonly property int slotWidth: vertical ? barSize : Math.max(effectiveIconSize + Style.space(12), Style.space(30))
@@ -134,6 +139,16 @@ BarWidget {
   HyprlandBackend {
     id: backend
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
+    captureBaseOpacity: !root.isTaskViewRole
+  }
+
+  function toggleTaskView() {
+    if (root.bar) root.bar.hideTooltip(taskViewButton)
+    if (root.bar && root.bar.shell && typeof root.bar.shell.toggle === "function") {
+      root.bar.shell.toggle("gabenavarro.taskbar", "")
+    } else {
+      Util.execArgv(["omarchy-shell", "shell", "toggle", "gabenavarro.taskbar"])
+    }
   }
 
   readonly property var installedPinnedKeys: {
@@ -165,9 +180,14 @@ BarWidget {
   ListModel { id: slotModel }
 
   onItemsChanged: syncSlotModel()
+  onIsTaskViewRoleChanged: syncSlotModel()
   Component.onCompleted: syncSlotModel()
 
   function syncSlotModel() {
+    if (root.isTaskViewRole) {
+      if (slotModel.count > 0) slotModel.clear()
+      return
+    }
     var keys = root.items.map(function(item) { return item.key })
     for (var i = 0; i < keys.length; i++) {
       if (i < slotModel.count && slotModel.get(i).key === keys[i]) continue
@@ -405,7 +425,7 @@ BarWidget {
   PeekOverlay {
     targetScreen: root.windowScreen
     monitor: backend.monitor
-    peekWindow: root.enableAeroPeek ? backend.peekWindow : null
+    peekWindow: (!root.isTaskViewRole && root.enableAeroPeek) ? backend.peekWindow : null
     accentColor: root.effectiveAccentColor
     activeWorkspaceId: backend.activeWorkspaceId
   }
@@ -494,12 +514,160 @@ BarWidget {
     ? Math.max(Style.space(220), Math.round(windowScreen.height * 0.45))
     : Style.space(520)
 
-  visible: slotModel.count > 0
-  implicitWidth: vertical ? barSize : Math.min(maxStripWidth, stripFlow.implicitWidth)
-  implicitHeight: vertical ? Math.min(maxStripHeight, stripFlow.implicitHeight) : barSize
+  visible: root.isTaskViewRole ? true : (slotModel.count > 0)
+  implicitWidth: root.isTaskViewRole
+    ? (vertical ? barSize : Math.max(Style.space(28), barSize))
+    : (vertical ? barSize : Math.min(maxStripWidth, stripFlow.implicitWidth))
+  implicitHeight: root.isTaskViewRole
+    ? (vertical ? Math.max(Style.space(28), barSize) : barSize)
+    : (vertical ? Math.min(maxStripHeight, stripFlow.implicitHeight) : barSize)
+
+  Item {
+    id: taskViewButton
+    visible: root.isTaskViewRole
+    anchors.fill: parent
+
+    readonly property bool buttonHovered: taskViewHover.hovered
+    readonly property real pressScale: (heldButtons & Qt.LeftButton) ? 0.9 : 1.0
+    readonly property color iconTint: (root.taskViewOpen || buttonHovered)
+      ? root.effectiveAccentColor
+      : (root.bar ? root.bar.barForeground : Commons.Color.foreground)
+
+    // Required Bar.qml clickTarget contract
+    property bool interactive: true
+    property bool pressable: true
+    property bool concealed: false
+    property int heldButtons: Qt.NoButton
+    property var registeredBar: null
+
+    function syncClickRegistration() {
+      if (registeredBar && registeredBar.unregisterClickTarget) {
+        registeredBar.unregisterClickTarget(taskViewButton)
+      }
+      registeredBar = root.isTaskViewRole ? root.bar : null
+      if (registeredBar && registeredBar.registerClickTarget) {
+        registeredBar.registerClickTarget(taskViewButton)
+      }
+    }
+
+    function triggerPress(button) {
+      if (!root.isTaskViewRole) return
+      if (root.bar) root.bar.hideTooltip(taskViewButton)
+      if (button === Qt.LeftButton) {
+        root.toggleTaskView()
+      }
+    }
+
+    onVisibleChanged: {
+      if (!visible && root.bar) root.bar.hideTooltip(taskViewButton)
+      syncClickRegistration()
+    }
+    Component.onCompleted: syncClickRegistration()
+    Component.onDestruction: {
+      if (root.bar) root.bar.hideTooltip(taskViewButton)
+      if (registeredBar && registeredBar.unregisterClickTarget) {
+        registeredBar.unregisterClickTarget(taskViewButton)
+      }
+    }
+
+    Connections {
+      target: root
+      function onBarChanged() { taskViewButton.syncClickRegistration() }
+      function onIsTaskViewRoleChanged() { taskViewButton.syncClickRegistration() }
+    }
+
+    Rectangle {
+      anchors.fill: parent
+      anchors.margins: Style.space(2)
+      radius: Math.max(2, Style.cornerRadius)
+      color: root.taskViewOpen
+        ? Util.alpha(root.effectiveAccentColor, 0.18)
+        : (taskViewButton.buttonHovered ? Util.alpha(root.effectiveAccentColor, 0.12) : "transparent")
+      Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+    }
+
+    // Geometric Windows 10-inspired Task View icon (three desktop panes + timeline stem)
+    Item {
+      anchors.centerIn: parent
+      width: Style.space(16)
+      height: Style.space(14)
+      scale: taskViewButton.pressScale
+
+      Behavior on scale {
+        NumberAnimation {
+          duration: Style.duration(140)
+          easing.type: Easing.Bezier
+          easing.bezierCurve: Style.easeOut
+        }
+      }
+
+      Rectangle {
+        width: Style.space(8)
+        height: Style.space(6)
+        x: 0
+        y: 0
+        radius: 1.5
+        color: root.taskViewOpen ? Util.alpha(taskViewButton.iconTint, 0.35) : "transparent"
+        border.width: 1.4
+        border.color: taskViewButton.iconTint
+      }
+
+      Rectangle {
+        width: Style.space(5)
+        height: Style.space(6)
+        x: Style.space(11)
+        y: 0
+        radius: 1.5
+        color: "transparent"
+        border.width: 1.4
+        border.color: Util.alpha(taskViewButton.iconTint, 0.8)
+      }
+
+      Rectangle {
+        width: Style.space(11)
+        height: Style.space(5)
+        x: Style.space(2)
+        y: Style.space(9)
+        radius: 1.5
+        color: "transparent"
+        border.width: 1.4
+        border.color: Util.alpha(taskViewButton.iconTint, 0.85)
+      }
+    }
+
+    Rectangle {
+      visible: root.taskViewOpen
+      anchors.bottom: root.vertical ? undefined : parent.bottom
+      anchors.bottomMargin: root.vertical ? 0 : 1
+      anchors.horizontalCenter: root.vertical ? undefined : parent.horizontalCenter
+      anchors.left: root.vertical ? parent.left : undefined
+      anchors.leftMargin: root.vertical ? 1 : 0
+      anchors.verticalCenter: root.vertical ? parent.verticalCenter : undefined
+      width: root.vertical ? 2 : Math.round(parent.width * 0.6)
+      height: root.vertical ? Math.round(parent.height * 0.6) : 2
+      radius: 1
+      color: root.effectiveAccentColor
+    }
+
+    HoverHandler {
+      id: taskViewHover
+      onHoveredChanged: {
+        if (!root.bar) return
+        if (hovered) root.bar.showTooltip(taskViewButton, TaskbarModel.sanitizeTooltipText("Task View (Super+Tab)"))
+        else root.bar.hideTooltip(taskViewButton)
+      }
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      acceptedButtons: Qt.NoButton
+      cursorShape: Qt.PointingHandCursor
+    }
+  }
 
   Flickable {
     id: stripFlick
+    visible: !root.isTaskViewRole
     anchors.fill: parent
     contentWidth: stripFlow.implicitWidth
     contentHeight: stripFlow.implicitHeight
