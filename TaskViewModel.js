@@ -333,6 +333,10 @@ function buildMiniDesktopWindows(windows, monitorRect, stageWidth, stageHeight, 
     var actB = b.activated ? 1 : 0
     if (actA !== actB) return actA - actB
 
+    var fsA = a.fullscreen ? 1 : 0
+    var fsB = b.fullscreen ? 1 : 0
+    if (fsA !== fsB) return fsA - fsB
+
     var histA = isFinite(Number(a.focusHistoryID)) ? Number(a.focusHistoryID) : 9999
     var histB = isFinite(Number(b.focusHistoryID)) ? Number(b.focusHistoryID) : 9999
     if (histA !== histB) return histB - histA
@@ -413,6 +417,217 @@ function computeOverlayInsets(barPosition, barThickness, barVisible, hasFullscre
   }
 }
 
+function partitionAspectRows(weights, numRows) {
+  var n = weights.length
+  if (numRows <= 1 || n <= 1) {
+    var single = []
+    for (var s = 0; s < n; s++) single.push(s)
+    return n > 0 ? [single] : []
+  }
+  if (numRows >= n) {
+    var each = []
+    for (var k = 0; k < n; k++) each.push([k])
+    return each
+  }
+
+  var prefix = [0]
+  for (var i = 0; i < n; i++) prefix.push(prefix[i] + weights[i])
+
+  // DP minimizing the maximum row weight across `numRows` non-empty partitions.
+  var inf = 1e12
+  var dp = []
+  var split = []
+  for (var r = 0; r <= numRows; r++) {
+    dp.push(new Array(n + 1).fill(inf))
+    split.push(new Array(n + 1).fill(0))
+  }
+  for (var end = 1; end <= n; end++) dp[1][end] = prefix[end]
+
+  for (var rows = 2; rows <= numRows; rows++) {
+    for (var j = rows; j <= n; j++) {
+      for (var prev = rows - 1; prev < j; prev++) {
+        var rowWeight = prefix[j] - prefix[prev]
+        var worst = Math.max(dp[rows - 1][prev], rowWeight)
+        if (worst < dp[rows][j]) {
+          dp[rows][j] = worst
+          split[rows][j] = prev
+        }
+      }
+    }
+  }
+
+  var out = new Array(numRows)
+  var cursor = n
+  for (var rowIdx = numRows; rowIdx >= 1; rowIdx--) {
+    var startIdx = rowIdx === 1 ? 0 : split[rowIdx][cursor]
+    var slice = []
+    for (var idx = startIdx; idx < cursor; idx++) slice.push(idx)
+    out[rowIdx - 1] = slice
+    cursor = startIdx
+  }
+  return out
+}
+
+function computeMasonryLayout(windows, availWidth, availHeight, gap, headerHeight, padX, padY) {
+  var list = toArray(windows)
+  var n = list.length
+  if (n === 0) return { cards: [], totalWidth: 0, totalHeight: 0, rowCount: 0 }
+
+  var availW = Math.max(160, Number(availWidth) || 0)
+  var availH = Math.max(140, Number(availHeight) || 0)
+  var spacing = Math.max(0, Number(gap) || 0)
+  var chromeX = Math.max(0, headerHeight === undefined ? 16 : (Number(padX) || 0))
+  var chromeY = Math.max(0, Number(headerHeight) || 32) + Math.max(0, Number(padY) || 16)
+
+  var aspects = []
+  var weights = []
+  for (var i = 0; i < n; i++) {
+    var win = list[i] || {}
+    var w = Number(win.width) || 0
+    var h = Number(win.height) || 0
+    var rawAspect = (w > 0 && h > 0) ? (w / h) : 1.6
+    var clamped = Math.max(0.45, Math.min(3.8, rawAspect))
+    aspects.push(clamped)
+    weights.push(clamped + 0.1)
+  }
+
+  var maxRows = Math.min(n, 4)
+  var bestCandidate = null
+  var bestScore = -1
+
+  for (var numRows = 1; numRows <= maxRows; numRows++) {
+    var rows = partitionAspectRows(weights, numRows)
+    var rowCount = rows.length
+    var maxHFromHeight = (availH - spacing * (rowCount - 1) - rowCount * chromeY) / rowCount
+    if (rowCount === 1) {
+      maxHFromHeight = Math.min(maxHFromHeight, Math.max(64, availH * 0.78 - chromeY))
+    }
+
+    var maxHFromWidth = maxHFromHeight
+    for (var r = 0; r < rowCount; r++) {
+      var row = rows[r]
+      var aspSum = 0
+      for (var c = 0; c < row.length; c++) aspSum += aspects[row[c]]
+      var rowAvailW = availW - spacing * (row.length - 1) - row.length * chromeX
+      var candidateH = rowAvailW > 0 && aspSum > 0 ? (rowAvailW / aspSum) : 48
+      if (candidateH < maxHFromWidth) maxHFromWidth = candidateH
+    }
+
+    var previewH = Math.max(48, Math.floor(Math.min(maxHFromHeight, maxHFromWidth)))
+    var totalArea = 0
+    for (var idx = 0; idx < n; idx++) {
+      var pw = Math.max(64, Math.round(previewH * aspects[idx]))
+      totalArea += pw * previewH
+    }
+
+    if (!bestCandidate || totalArea > bestScore * 1.015) {
+      bestScore = totalArea
+      bestCandidate = { rows: rows, previewH: previewH }
+    }
+  }
+
+  var chosenRows = bestCandidate.rows
+  var chosenPreviewH = bestCandidate.previewH
+  var rowHeight = Math.min(availH, chosenPreviewH + chromeY)
+  var totalHeight = chosenRows.length * rowHeight + spacing * (chosenRows.length - 1)
+  var startY = Math.max(0, Math.round((availH - totalHeight) / 2))
+
+  var cards = []
+  var maxRowWidth = 0
+
+  for (var rIdx = 0; rIdx < chosenRows.length; rIdx++) {
+    var rowIndices = chosenRows[rIdx]
+    var rowCards = []
+    var rowWidth = 0
+    for (var cIdx = 0; cIdx < rowIndices.length; cIdx++) {
+      var winIdx = rowIndices[cIdx]
+      var previewW = Math.max(64, Math.round(chosenPreviewH * aspects[winIdx]))
+      var cardW = Math.min(availW, previewW + chromeX)
+      var finalPreviewW = Math.max(1, cardW - chromeX)
+      rowCards.push({
+        winIdx: winIdx,
+        cardW: cardW,
+        previewW: finalPreviewW
+      })
+      rowWidth += cardW
+    }
+    rowWidth += spacing * (rowIndices.length - 1)
+
+    // Scale row proportionally if rounding pushed total width past availW
+    if (rowWidth > availW && rowIndices.length > 0) {
+      var excess = rowWidth - availW
+      for (var shrinkIdx = 0; shrinkIdx < rowCards.length && excess > 0; shrinkIdx++) {
+        var take = Math.min(excess, Math.max(0, rowCards[shrinkIdx].cardW - 64))
+        rowCards[shrinkIdx].cardW -= take
+        rowCards[shrinkIdx].previewW = Math.max(1, rowCards[shrinkIdx].cardW - chromeX)
+        excess -= take
+      }
+      rowWidth = 0
+      for (var rw = 0; rw < rowCards.length; rw++) rowWidth += rowCards[rw].cardW
+      rowWidth += spacing * (rowIndices.length - 1)
+    }
+
+    if (rowWidth > maxRowWidth) maxRowWidth = rowWidth
+    var cursorX = Math.max(0, Math.round((availW - rowWidth) / 2))
+    var rowY = startY + rIdx * (rowHeight + spacing)
+
+    for (var col = 0; col < rowCards.length; col++) {
+      var meta = rowCards[col]
+      cards.push({
+        win: list[meta.winIdx],
+        index: meta.winIdx,
+        row: rIdx,
+        col: col,
+        x: cursorX,
+        y: rowY,
+        width: meta.cardW,
+        height: rowHeight,
+        previewWidth: meta.previewW,
+        previewHeight: Math.max(1, rowHeight - chromeY)
+      })
+      cursorX += meta.cardW + spacing
+    }
+  }
+
+  return {
+    cards: cards,
+    totalWidth: maxRowWidth,
+    totalHeight: totalHeight,
+    rowCount: chosenRows.length
+  }
+}
+
+function moveSpatialSelection(cards, currentIndex, direction) {
+  var list = toArray(cards)
+  var total = list.length
+  if (total <= 0) return -1
+  var cur = Math.max(0, Math.min(total - 1, Math.floor(Number(currentIndex) || 0)))
+  var dir = String(direction || "").toLowerCase()
+
+  if (dir === "left") return cur > 0 ? cur - 1 : 0
+  if (dir === "right") return cur < total - 1 ? cur + 1 : total - 1
+  if (dir !== "up" && dir !== "down") return cur
+
+  var currentCard = list[cur]
+  if (!currentCard) return cur
+  var targetRow = Number(currentCard.row) + (dir === "up" ? -1 : 1)
+  var curCenterX = Number(currentCard.x) + Number(currentCard.width) / 2
+
+  var bestIndex = cur
+  var bestDist = 1e12
+  for (var i = 0; i < total; i++) {
+    var candidate = list[i]
+    if (!candidate || Number(candidate.row) !== targetRow) continue
+    var candCenterX = Number(candidate.x) + Number(candidate.width) / 2
+    var dist = Math.abs(candCenterX - curCenterX)
+    if (dist < bestDist) {
+      bestDist = dist
+      bestIndex = i
+    }
+  }
+  return bestIndex
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     blockOf: blockOf,
@@ -421,8 +636,10 @@ if (typeof module !== "undefined") {
     buildMonitorWorkspaces: buildMonitorWorkspaces,
     nextFreeWorkspaceId: nextFreeWorkspaceId,
     computeGridLayout: computeGridLayout,
+    computeMasonryLayout: computeMasonryLayout,
     fitPreviewSize: fitPreviewSize,
     moveGridSelection: moveGridSelection,
+    moveSpatialSelection: moveSpatialSelection,
     stepWorkspaceIndex: stepWorkspaceIndex,
     hitTestDropTarget: hitTestDropTarget,
     computeWorkspaceCardWidth: computeWorkspaceCardWidth,

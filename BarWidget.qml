@@ -143,6 +143,8 @@ BarWidget {
   }
 
   function toggleTaskView() {
+    closeHoverPreview(false)
+    closeContextMenu()
     if (root.bar) root.bar.hideTooltip(taskViewButton)
     if (root.bar && root.bar.shell && typeof root.bar.shell.toggle === "function") {
       root.bar.shell.toggle("gabenavarro.taskbar", "")

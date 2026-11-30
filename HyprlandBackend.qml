@@ -249,15 +249,26 @@ Item {
     return /^[A-Za-z0-9._-]+$/.test(clean) ? clean : ""
   }
 
+  function toList(value) {
+    if (!value) return []
+    if (Array.isArray(value)) return value
+    if (typeof value.length === "number" && value.length >= 0) {
+      var out = []
+      for (var i = 0; i < value.length; i++) out.push(value[i])
+      return out
+    }
+    return []
+  }
+
   function dispatch(luaExpr, rawExpr) {
     var expr = Hyprland.usingLua ? luaExpr : rawExpr
     if (expr) Hyprland.dispatch(expr)
   }
 
   function ensureModesForWorkspaces(ids) {
-    if (!Array.isArray(ids)) return
-    for (var i = 0; i < ids.length; i++) {
-      var ws = validWorkspaceId(ids[i])
+    var list = toList(ids)
+    for (var i = 0; i < list.length; i++) {
+      var ws = validWorkspaceId(list[i])
       if (ws >= 1) readMode(ws, false)
     }
   }
@@ -298,14 +309,16 @@ Item {
       var wsId = ws ? ws.id : -1
       var wsName = ws ? String(ws.name || "") : ""
       var ipc = ht.lastIpcObject || ({})
-      var tags = Array.isArray(ipc.tags) ? ipc.tags : []
+      var tags = toList(ipc.tags)
       var minimized = !!ws && TaskbarModel.isMinimizedWorkspace(wsName)
       var minimizedFrom = minimized ? TaskbarModel.minimizedFromWorkspace(tags) : -1
       var hasFloatingTag = tags.indexOf("omarchy-floating-workspace") >= 0
       var hasTransparentTag = tags.indexOf("transparent-window") >= 0 || tags.indexOf("transparent-window*") >= 0
       var title = String(wayland.title || ht.title || (entry ? entry.name : wayland.appId) || "")
-      var at = Array.isArray(ipc.at) && ipc.at.length >= 2 ? ipc.at : [0, 0]
-      var size = Array.isArray(ipc.size) && ipc.size.length >= 2 ? ipc.size : [0, 0]
+      var atRaw = toList(ipc.at)
+      var at = atRaw.length >= 2 ? atRaw : [0, 0]
+      var sizeRaw = toList(ipc.size)
+      var size = sizeRaw.length >= 2 ? sizeRaw : [0, 0]
 
       out.push({
         key: entry ? TaskbarModel.normalizeId(entry.id) : String(wayland.appId),
@@ -394,7 +407,7 @@ Item {
   }
 
   function clearMinimizedTags(address, tags) {
-    var list = Array.isArray(tags) ? tags : []
+    var list = toList(tags)
     for (var i = 0; i < list.length; i++) {
       var tag = String(list[i] || "")
       if (tag.indexOf(TaskbarModel.MINIMIZED_TAG_PREFIX) === 0 && /^omarchy-minimized-from-[0-9]+$/.test(tag)) {

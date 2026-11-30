@@ -477,25 +477,25 @@ Item {
             }
 
             var winCount = surface.selectedWindows.length
-            var cols = gridContainer.layoutCols
+            var cards = masonryContainer.masonry.cards
 
             if (event.key === Qt.Key_Left || event.key === Qt.Key_H) {
-              if (winCount > 0) surface.selectedWindowIndex = TaskViewModel.moveGridSelection(surface.selectedWindowIndex, winCount, cols, "left")
+              if (winCount > 0) surface.selectedWindowIndex = TaskViewModel.moveSpatialSelection(cards, surface.selectedWindowIndex, "left")
               event.accepted = true
               return
             }
             if (event.key === Qt.Key_Right || event.key === Qt.Key_L) {
-              if (winCount > 0) surface.selectedWindowIndex = TaskViewModel.moveGridSelection(surface.selectedWindowIndex, winCount, cols, "right")
+              if (winCount > 0) surface.selectedWindowIndex = TaskViewModel.moveSpatialSelection(cards, surface.selectedWindowIndex, "right")
               event.accepted = true
               return
             }
             if (event.key === Qt.Key_Up || event.key === Qt.Key_K) {
-              if (winCount > 0) surface.selectedWindowIndex = TaskViewModel.moveGridSelection(surface.selectedWindowIndex, winCount, cols, "up")
+              if (winCount > 0) surface.selectedWindowIndex = TaskViewModel.moveSpatialSelection(cards, surface.selectedWindowIndex, "up")
               event.accepted = true
               return
             }
             if (event.key === Qt.Key_Down || event.key === Qt.Key_J) {
-              if (winCount > 0) surface.selectedWindowIndex = TaskViewModel.moveGridSelection(surface.selectedWindowIndex, winCount, cols, "down")
+              if (winCount > 0) surface.selectedWindowIndex = TaskViewModel.moveSpatialSelection(cards, surface.selectedWindowIndex, "down")
               event.accepted = true
               return
             }
@@ -792,9 +792,7 @@ Item {
                               clip: true
                               color: Util.alpha(Commons.Color.popups.background, 0.92)
                               border.width: 1
-                              border.color: modelData.activated
-                                ? root.effectiveAccentColor
-                                : Util.alpha(Commons.Color.popups.text, 0.28)
+                              border.color: Util.alpha(Commons.Color.popups.text, modelData.activated ? 0.36 : 0.18)
 
                               ScreencopyView {
                                 id: miniCapture
@@ -1104,53 +1102,46 @@ Item {
               }
             }
 
-            // Responsive centered window card grid
+            // Dynamic aspect-ratio justified masonry window stage
             Item {
-              id: gridContainer
+              id: masonryContainer
               visible: surface.selectedWindows.length > 0
-              anchors.centerIn: parent
+              anchors.fill: parent
 
-              readonly property int gridGap: Style.space(18)
-              readonly property var layout: TaskViewModel.computeGridLayout(
-                surface.selectedWindows.length,
-                Math.max(180, gridArea.width),
-                Math.max(130, gridArea.height),
-                gridGap
-              )
-              readonly property int layoutCols: layout.columns
-              readonly property int layoutRows: layout.rows
-              readonly property int cellW: layout.cellWidth
-              readonly property int cellH: layout.cellHeight
+              readonly property var masonry: root.opened
+                ? TaskViewModel.computeMasonryLayout(
+                    surface.selectedWindows,
+                    Math.max(200, gridArea.width),
+                    Math.max(160, gridArea.height),
+                    Style.space(18),
+                    Style.space(32),
+                    Style.space(16),
+                    Style.space(16)
+                  )
+                : ({ cards: [], totalWidth: 0, totalHeight: 0, rowCount: 0 })
 
-              width: layoutCols * cellW + Math.max(0, layoutCols - 1) * gridGap
-              height: layoutRows * cellH + Math.max(0, layoutRows - 1) * gridGap
+              Repeater {
+                id: windowRepeater
+                model: masonryContainer.masonry.cards
 
-              Grid {
-                id: windowGrid
-                anchors.fill: parent
-                columns: gridContainer.layoutCols
-                spacing: gridContainer.gridGap
+                delegate: Item {
+                  id: winCard
+                  required property var modelData
+                  required property int index
 
-                Repeater {
-                  id: windowRepeater
-                  model: surface.selectedWindows
+                  readonly property var win: modelData ? modelData.win : null
+                  readonly property bool isBeingDragged: surface.dragActive
+                    && surface.dragWin
+                    && win
+                    && surface.dragWin.address === win.address
+                  readonly property bool isSelected: index === surface.selectedWindowIndex
+                  readonly property bool isHovered: winCardMouse.containsMouse || closeWinMouse.containsMouse
+                  readonly property bool isMinimized: !!win && win.minimized === true
 
-                  delegate: Item {
-                    id: winCard
-                    required property var modelData
-                    required property int index
-
-                    readonly property var win: modelData
-                    readonly property bool isBeingDragged: surface.dragActive
-                      && surface.dragWin
-                      && win
-                      && surface.dragWin.address === win.address
-                    readonly property bool isSelected: index === surface.selectedWindowIndex
-                    readonly property bool isHovered: winCardMouse.containsMouse || closeWinMouse.containsMouse
-                    readonly property bool isMinimized: !!win && win.minimized === true
-
-                    width: gridContainer.cellW
-                    height: gridContainer.cellH
+                  x: modelData ? modelData.x : 0
+                  y: modelData ? modelData.y : 0
+                  width: modelData ? modelData.width : 180
+                  height: modelData ? modelData.height : 130
 
                     Rectangle {
                       id: cardFrame
@@ -1335,7 +1326,7 @@ Item {
                           }
                         }
 
-                        // Preview stage: live GPU ScreencopyView or graceful fallback
+                        // Preview stage: 1 live GPU stream (hovered/selected) + one-shot captures for others
                         Rectangle {
                           id: previewStage
                           width: parent.width
@@ -1347,10 +1338,15 @@ Item {
                           ScreencopyView {
                             id: screencopy
                             anchors.centerIn: parent
-                            captureSource: winCard.win && winCard.win.wayland ? winCard.win.wayland : null
-                            live: root.opened && surface.contentRevealed && !winCard.isMinimized && !!captureSource
+                            captureSource: (root.opened && surface.contentRevealed && !winCard.isMinimized && winCard.win && winCard.win.wayland)
+                              ? winCard.win.wayland
+                              : null
+                            live: root.opened && surface.contentRevealed && !winCard.isMinimized && !!captureSource && (winCard.isHovered || winCard.isSelected)
                             paintCursor: false
-                            constraintSize: Qt.size(Math.max(1, previewStage.width), Math.max(1, previewStage.height))
+                            constraintSize: Qt.size(
+                              Math.min(1280, Math.max(32, Math.round(previewStage.width))),
+                              Math.min(720, Math.max(32, Math.round(previewStage.height)))
+                            )
                             readonly property var fitted: TaskViewModel.fitPreviewSize(
                               sourceSize.width > 0 ? sourceSize.width : (winCard.win ? winCard.win.width : 0),
                               sourceSize.height > 0 ? sourceSize.height : (winCard.win ? winCard.win.height : 0),
@@ -1360,6 +1356,35 @@ Item {
                             width: fitted.width
                             height: fitted.height
                             visible: hasContent && !winCard.isMinimized
+
+                            function requestOneShot() {
+                              if (!captureSource || !root.opened || live) return
+                              captureFrame()
+                              if (!hasContent && !mainRetryCaptureTimer.running) {
+                                mainRetryCaptureTimer.restart()
+                              }
+                            }
+
+                            onCaptureSourceChanged: {
+                              if (captureSource && !live) Qt.callLater(requestOneShot)
+                            }
+                            onLiveChanged: {
+                              if (!live && captureSource && !hasContent) Qt.callLater(requestOneShot)
+                            }
+                            Component.onCompleted: {
+                              if (captureSource && !live) Qt.callLater(requestOneShot)
+                            }
+                          }
+
+                          Timer {
+                            id: mainRetryCaptureTimer
+                            interval: 150
+                            repeat: false
+                            onTriggered: {
+                              if (!screencopy.hasContent && !screencopy.live && screencopy.captureSource && root.opened && surface.contentRevealed) {
+                                screencopy.captureFrame()
+                              }
+                            }
                           }
 
                           Column {
@@ -1408,7 +1433,6 @@ Item {
                         }
                       }
                     }
-                  }
                 }
               }
             }
