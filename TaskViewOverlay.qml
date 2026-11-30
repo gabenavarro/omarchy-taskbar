@@ -127,8 +127,29 @@ Item {
       }
       readonly property real monitorX: targetMonitor ? Number(targetMonitor.x || 0) : 0
       readonly property real monitorY: targetMonitor ? Number(targetMonitor.y || 0) : 0
-      readonly property real monitorW: width > 0 ? width : (modelData ? Number(modelData.width || 1920) : 1920)
-      readonly property real monitorH: height > 0 ? height : (modelData ? Number(modelData.height || 1080) : 1080)
+      readonly property real monitorW: modelData ? Number(modelData.width || 1920) : 1920
+      readonly property real monitorH: modelData ? Number(modelData.height || 1080) : 1080
+
+      readonly property bool barVisible: !(root.shell && root.shell.bar && root.shell.bar.barHidden)
+      readonly property string barPos: (root.shell && root.shell.bar && root.shell.bar.position)
+        ? String(root.shell.bar.position)
+        : "top"
+      readonly property int barThickness: {
+        if (root.shell && root.shell.bar && typeof root.shell.bar.barSizeFor === "function") {
+          var sz = Number(root.shell.bar.barSizeFor(monitorName))
+          if (sz > 0) return sz
+        }
+        return Style.bar.sizeHorizontal
+      }
+      readonly property var overlayInsets: TaskViewModel.computeOverlayInsets(
+        barPos, barThickness, barVisible, backend.activeWorkspaceHasFullscreen
+      )
+      readonly property int expectedWidth: modelData
+        ? Math.max(1, modelData.width - overlayInsets.left - overlayInsets.right)
+        : 0
+      readonly property int expectedHeight: modelData
+        ? Math.max(1, modelData.height - overlayInsets.top - overlayInsets.bottom)
+        : 0
 
       readonly property bool activeMatchesAnyScreen: {
         if (!root.activeMonitorName) return false
@@ -144,7 +165,7 @@ Item {
         : (Quickshell.screens.length > 0 && Quickshell.screens[0] === modelData)
 
       readonly property bool contentReady: root.opened && backingWindowVisible && !!modelData
-        && width === modelData.width && height === modelData.height
+        && width === expectedWidth && height === expectedHeight
         && !!targetMonitor && Math.round(devicePixelRatio * 120) === Math.round(targetMonitor.scale * 120)
       property bool contentRevealed: false
 
@@ -162,6 +183,12 @@ Item {
       visible: root.opened && !!modelData && !!targetMonitor
       screen: modelData
       anchors { top: true; left: true; bottom: true; right: true }
+      margins {
+        top: surface.overlayInsets.top
+        bottom: surface.overlayInsets.bottom
+        left: surface.overlayInsets.left
+        right: surface.overlayInsets.right
+      }
       color: "transparent"
       exclusionMode: ExclusionMode.Ignore
       WlrLayershell.namespace: "omarchy-taskbar-taskview"
@@ -336,6 +363,16 @@ Item {
         }
       }
 
+      Connections {
+        target: backend
+        function onActiveWorkspaceIdChanged() {
+          if (root.opened && backend.activeWorkspaceId >= 1) {
+            surface.selectedWorkspaceId = backend.activeWorkspaceId
+            surface.selectedWindowIndex = 0
+          }
+        }
+      }
+
       Item {
         id: overlayContent
         anchors.fill: parent
@@ -505,7 +542,7 @@ Item {
             }
           }
 
-          // Top bar: occupied + active workspaces strip + "+ New" + Close button
+          // Top bar: occupied + active workspaces strip + "+ New" + Close button (docked directly below taskbar)
           Rectangle {
             id: topStripBar
             anchors.top: parent.top
@@ -513,6 +550,14 @@ Item {
             anchors.right: parent.right
             height: Style.space(134)
             color: Util.alpha(Commons.Color.popups.background, 0.56)
+
+            Rectangle {
+              anchors.top: parent.top
+              anchors.left: parent.left
+              anchors.right: parent.right
+              height: 1
+              color: Util.alpha(Commons.Color.popups.border, 0.45)
+            }
 
             Rectangle {
               anchors.bottom: parent.bottom
@@ -582,11 +627,11 @@ Item {
                       && surface.hoveredDropTarget.id === wsData.id
                     readonly property bool isHovered: wsCardMouse.containsMouse || isDropHovered
                     readonly property string wsMode: backend.modes[wsData.id] || "dwindle"
+                    readonly property var wsWindows: TaskViewModel.windowsForWorkspace(backend.rawWindows, wsData.id)
                     readonly property int visibleWindowCount: {
                       var count = 0
-                      var list = wsData && Array.isArray(wsData.windows) ? wsData.windows : []
-                      for (var i = 0; i < list.length; i++) {
-                        if (list[i] && list[i].minimized !== true) count++
+                      for (var i = 0; i < wsWindows.length; i++) {
+                        if (wsWindows[i] && wsWindows[i].minimized !== true) count++
                       }
                       return count
                     }
@@ -718,12 +763,12 @@ Item {
 
                           Rectangle {
                             anchors.fill: parent
-                            color: Util.alpha(Commons.Color.background, 0.18)
+                            color: Util.alpha(Commons.Color.background, 0.28)
                           }
 
                           Repeater {
                             model: root.opened ? TaskViewModel.buildMiniDesktopWindows(
-                              wsCardDelegate.wsData.windows,
+                              wsCardDelegate.wsWindows,
                               {
                                 x: surface.monitorX,
                                 y: surface.monitorY,
@@ -749,7 +794,7 @@ Item {
                               border.width: 1
                               border.color: modelData.activated
                                 ? root.effectiveAccentColor
-                                : Util.alpha(Commons.Color.popups.border, 0.72)
+                                : Util.alpha(Commons.Color.popups.text, 0.28)
 
                               ScreencopyView {
                                 id: miniCapture

@@ -1,6 +1,17 @@
 // Pure workspace/window layout and navigation helpers for Task View.
 // Shared directly by QML (`.import "TaskViewModel.js"`) and Node unit tests.
 
+function toArray(value) {
+  if (!value) return []
+  if (Array.isArray(value)) return value
+  if (typeof value.length === "number" && value.length >= 0) {
+    var out = []
+    for (var i = 0; i < value.length; i++) out.push(value[i])
+    return out
+  }
+  return []
+}
+
 function normalizeSlots(slotsPerMonitor) {
   var n = Math.floor(Number(slotsPerMonitor))
   return isFinite(n) && n >= 1 ? n : 10
@@ -21,7 +32,7 @@ function slotOf(id, slotsPerMonitor) {
 function windowsForWorkspace(allWindows, workspaceId) {
   var wsId = Math.floor(Number(workspaceId))
   if (!isFinite(wsId) || wsId < 1) return []
-  var list = Array.isArray(allWindows) ? allWindows : []
+  var list = toArray(allWindows)
   var matches = []
   for (var i = 0; i < list.length; i++) {
     var win = list[i]
@@ -60,8 +71,8 @@ function buildMonitorWorkspaces(allWorkspaces, allWindows, block, slotsPerMonito
   var blk = Math.max(0, Math.floor(Number(block) || 0))
   var activeId = Math.floor(Number(activeWorkspaceId) || -1)
   var mon = String(monitorName || "")
-  var workspaces = Array.isArray(allWorkspaces) ? allWorkspaces : []
-  var windows = Array.isArray(allWindows) ? allWindows : []
+  var workspaces = toArray(allWorkspaces)
+  var windows = toArray(allWindows)
 
   var windowsByWs = {}
   for (var i = 0; i < windows.length; i++) {
@@ -161,7 +172,7 @@ function nextFreeWorkspaceId(allWorkspaces, allWindows, block, slotsPerMonitor, 
   var blk = Math.max(0, Math.floor(Number(block) || 0))
   var base = blk * slots
   var activeId = Math.floor(Number(activeWorkspaceId) || -1)
-  var windows = Array.isArray(allWindows) ? allWindows : []
+  var windows = toArray(allWindows)
 
   for (var s = 1; s <= slots; s++) {
     var candidateId = base + s
@@ -274,7 +285,7 @@ function hitTestDropTarget(pointerX, pointerY, targetRects) {
   var x = Number(pointerX)
   var y = Number(pointerY)
   if (!isFinite(x) || !isFinite(y)) return null
-  var rects = Array.isArray(targetRects) ? targetRects : []
+  var rects = toArray(targetRects)
   for (var i = 0; i < rects.length; i++) {
     var r = rects[i]
     if (!r) continue
@@ -307,7 +318,7 @@ function buildMiniDesktopWindows(windows, monitorRect, stageWidth, stageHeight, 
   var stageH = Number(stageHeight) || 0
   if (stageW <= 0 || stageH <= 0) return []
 
-  var list = Array.isArray(windows) ? windows : []
+  var list = toArray(windows)
   var visible = []
   for (var i = 0; i < list.length; i++) {
     var win = list[i]
@@ -388,6 +399,20 @@ function buildMiniDesktopWindows(windows, monitorRect, stageWidth, stageHeight, 
   return out
 }
 
+function computeOverlayInsets(barPosition, barThickness, barVisible, hasFullscreen) {
+  var thickness = Math.round(Number(barThickness) || 0)
+  if (!barVisible || hasFullscreen === true || !(thickness > 0)) {
+    return { top: 0, bottom: 0, left: 0, right: 0 }
+  }
+  var pos = String(barPosition || "top").toLowerCase()
+  return {
+    top: pos === "top" ? thickness : 0,
+    bottom: pos === "bottom" ? thickness : 0,
+    left: pos === "left" ? thickness : 0,
+    right: pos === "right" ? thickness : 0
+  }
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     blockOf: blockOf,
@@ -401,6 +426,7 @@ if (typeof module !== "undefined") {
     stepWorkspaceIndex: stepWorkspaceIndex,
     hitTestDropTarget: hitTestDropTarget,
     computeWorkspaceCardWidth: computeWorkspaceCardWidth,
-    buildMiniDesktopWindows: buildMiniDesktopWindows
+    buildMiniDesktopWindows: buildMiniDesktopWindows,
+    computeOverlayInsets: computeOverlayInsets
   }
 }

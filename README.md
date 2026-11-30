@@ -22,8 +22,8 @@ A Windows 10-inspired unified slim taskbar and Task View for [Omarchy](https://o
 
 ### Task View Overlay (Milestone 2)
 
-- **Task View Bar Button & `Super + Tab`**: Toggle the per-monitor fullscreen blurred Task View overlay from a dedicated bar button (`role: "taskview"`) or keyboard shortcut.
-- **Top Workspace Strip**: Displays occupied and active workspaces in each monitor's 10-slot block alongside a **`+ New`** card, each rendering a lightweight miniature desktop preview (scaled wallpaper + positioned one-shot DMA-BUF window captures with zero idle cost). Hover to inspect another workspace's windows without leaving Task View, or click to jump directly.
+- **Task View Bar Button & `Super + Tab`**: Toggle the per-monitor Task View overlay directly below the taskbar (`role: "taskview"`) or via keyboard shortcut while keeping the taskbar visible and interactive.
+- **Top Workspace Strip**: Displays occupied and active workspaces in each monitor's 10-slot block in a dedicated band immediately below the taskbar alongside a **`+ New`** card, each rendering a lightweight miniature desktop preview (scaled wallpaper + positioned one-shot DMA-BUF window captures with zero idle cost). Hover to inspect another workspace's windows without leaving Task View, or click to jump directly.
 - **Live Window Grid**: Responsive, aspect-preserving live GPU (`ScreencopyView`) window cards (with clean icon/title fallbacks for minimized windows), hover **`×`** / middle-click close, and click-to-focus.
 - **Drag-and-Drop Window Moving**: Drag any window card onto a workspace card or **`+ New`** in the top strip to move it silently (`movetoworkspacesilent`).
 - **Full Keyboard Navigation**:
