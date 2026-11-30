@@ -1,0 +1,208 @@
+import QtQuick
+import Quickshell.Wayland
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "TaskbarModel.js" as TaskbarModel
+
+PopupCard {
+  id: card
+
+  required property Item fallbackAnchor
+  property var item: null
+  property var backend: null
+  property Item targetAnchor: null
+  property bool shown: false
+
+  readonly property var windows: item && Array.isArray(item.windows) ? item.windows : []
+  readonly property bool hovered: card.containsMouse
+  readonly property int previewCardWidth: Style.space(220)
+  readonly property int previewCardHeight: Style.space(152)
+  readonly property int previewGap: Style.spacing.sm
+
+  signal windowSelected(var win)
+  signal windowCloseRequested(var win)
+
+  anchorItem: targetAnchor || fallbackAnchor
+  triggerMode: "hover"
+  open: shown && windows.length > 0
+  padding: Style.spacing.sm
+
+  readonly property real desiredWidth: windows.length * previewCardWidth + Math.max(0, windows.length - 1) * previewGap + padding * 2
+  contentWidth: fittedContentWidth(desiredWidth)
+  contentHeight: fittedContentHeight(previewCardHeight)
+
+  Flickable {
+    id: previewFlick
+    anchors.fill: parent
+    contentWidth: previewRow.implicitWidth
+    contentHeight: previewRow.implicitHeight
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    interactive: contentWidth > width
+
+    Row {
+      id: previewRow
+      spacing: card.previewGap
+
+      Repeater {
+        model: card.windows
+
+        delegate: Rectangle {
+          id: tile
+          required property var modelData
+          readonly property var win: modelData
+          readonly property bool isFocused: !!win && win.activated === true
+          readonly property bool isMinimized: !!win && win.minimized === true
+          readonly property bool tileHovered: tileMouse.containsMouse || closeMouse.containsMouse
+
+          width: card.previewCardWidth
+          height: card.previewCardHeight
+          radius: Style.cornerRadius
+          color: tileHovered ? Style.hoverFill : (isFocused ? Style.selectedFill : Style.normalFill)
+          border.width: isFocused || tileHovered ? Math.max(1, Style.normalBorderWidth) : 1
+          border.color: isFocused
+            ? Commons.Color.accent
+            : (tileHovered ? Style.hoverBorderColor : Util.alpha(Commons.Color.popups.border, 0.25))
+
+          Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+
+          MouseArea {
+            id: tileMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+            cursorShape: Qt.PointingHandCursor
+            onClicked: function(mouse) {
+              if (!tile.win) return
+              if (mouse.button === Qt.MiddleButton) card.windowCloseRequested(tile.win)
+              else card.windowSelected(tile.win)
+            }
+          }
+
+          Column {
+            anchors.fill: parent
+            anchors.margins: Style.spacing.xs
+            spacing: Style.spacing.xs
+
+            // Card header: icon + plain-text title + close button
+            Item {
+              width: parent.width
+              height: Style.space(22)
+
+              Image {
+                id: appIcon
+                width: Style.space(14)
+                height: Style.space(14)
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                sourceSize: Qt.size(28, 28)
+                source: card.backend && card.item ? card.backend.iconForKey(card.item.key) : ""
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+              }
+
+              Text {
+                anchors.left: appIcon.right
+                anchors.leftMargin: Style.spacing.xs
+                anchors.right: closeBtn.left
+                anchors.rightMargin: Style.spacing.xxs
+                anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: TaskbarModel.clampPlainText(tile.win ? tile.win.title : "", 80)
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+
+              Rectangle {
+                id: closeBtn
+                width: Style.space(20)
+                height: Style.space(20)
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                radius: Math.max(2, Style.cornerRadius)
+                color: closeMouse.containsMouse ? Util.alpha(Commons.Color.urgent, 0.24) : "transparent"
+
+                Text {
+                  anchors.centerIn: parent
+                  textFormat: Text.PlainText
+                  text: "×"
+                  color: closeMouse.containsMouse ? Commons.Color.urgent : Util.alpha(Commons.Color.popups.text, tile.tileHovered ? 0.9 : 0.55)
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.subtitle
+                }
+
+                MouseArea {
+                  id: closeMouse
+                  anchors.fill: parent
+                  hoverEnabled: true
+                  acceptedButtons: Qt.LeftButton
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: function(mouse) {
+                    mouse.accepted = true
+                    if (tile.win) card.windowCloseRequested(tile.win)
+                  }
+                }
+              }
+            }
+
+            // Zero-copy DMA-BUF live preview surface with graceful fallback
+            Rectangle {
+              id: frame
+              width: parent.width
+              height: parent.height - Style.space(22) - Style.spacing.xs
+              radius: Math.max(2, Style.cornerRadius)
+              color: Util.alpha(Commons.Color.background, 0.6)
+              clip: true
+
+              ScreencopyView {
+                id: screencopy
+                anchors.centerIn: parent
+                captureSource: tile.win && tile.win.wayland ? tile.win.wayland : null
+                live: card.open && !tile.isMinimized && !!captureSource
+                paintCursor: false
+                constraintSize: Qt.size(Math.max(1, frame.width), Math.max(1, frame.height))
+                readonly property real srcW: sourceSize.width > 0 ? sourceSize.width : frame.width
+                readonly property real srcH: sourceSize.height > 0 ? sourceSize.height : frame.height
+                readonly property real fitScale: Math.min(frame.width / srcW, frame.height / srcH)
+                width: Math.max(1, Math.round(srcW * fitScale))
+                height: Math.max(1, Math.round(srcH * fitScale))
+                visible: hasContent && !tile.isMinimized
+              }
+
+              Column {
+                anchors.centerIn: parent
+                spacing: Style.spacing.xs
+                visible: !screencopy.hasContent || tile.isMinimized
+
+                Image {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  width: Style.space(32)
+                  height: Style.space(32)
+                  sourceSize: Qt.size(64, 64)
+                  source: card.backend && card.item ? card.backend.iconForKey(card.item.key) : ""
+                  fillMode: Image.PreserveAspectFit
+                  smooth: true
+                  mipmap: true
+                  opacity: tile.isMinimized ? 0.72 : 0.9
+                }
+
+                Text {
+                  anchors.horizontalCenter: parent.horizontalCenter
+                  textFormat: Text.PlainText
+                  text: tile.isMinimized ? "Minimized" : (card.backend && card.item ? TaskbarModel.clampPlainText(card.backend.nameForKey(card.item.key), 24) : "")
+                  color: Util.alpha(Commons.Color.popups.text, 0.7)
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

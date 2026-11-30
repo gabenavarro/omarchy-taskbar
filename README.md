@@ -2,17 +2,68 @@
 
 A Windows 10-inspired unified slim taskbar and Task View for [Omarchy](https://omarchy.org/) and Wayland compositors, built on [Quickshell](https://quickshell.outfoxxed.me/).
 
-## Features
+## Features (Milestone 1)
 
-- **Unified Slim Taskbar** (`gabenavarro.taskbar`): Combines pinned apps and active-workspace running apps directly inside Omarchy's slim bar across tiled, scrolling, and floating workspaces.
-- **Virtual Desktop Isolation**: Shows pinned apps and windows belonging to the active workspace (including windows minimized from that workspace).
-- **Zero-Copy Live GPU Hover Previews**: Uses Wayland DMA-BUF (`ScreencopyView`) to render live window thumbnails on hover with inline close buttons.
-- **Context Menu & Pin Management**: Right-click any icon to launch a new window, pin/unpin, reorder pins left/right, minimize/restore, move to another workspace, jump to windows on other workspaces, or close.
+- **Unified Slim Taskbar (`gabenavarro.taskbar`)**: Replaces Omarchy's separate floating dock inside the slim top/bottom/side bar across tiled, scrolling, and floating workspaces.
+- **Virtual Desktop Isolation**: Shows pinned apps and running/minimized windows belonging to the active workspace.
+- **Windows 10 Click Semantics**:
+  - **Left-click** an idle pinned app: launches a new instance on the current workspace.
+  - **Left-click** an unfocused or minimized app: focuses and raises it (restoring cleanly from `special:minimized`).
+  - **Left-click** a single focused window: minimizes on floating workspaces; preserves layout on tiled workspaces.
+  - **Left-click** an app with multiple windows on the current workspace: cycles through its windows.
+  - **Middle-click**: launches a new instance on the current workspace.
+  - **Right-click**: opens a themed context menu (*New window*, *Pin/Unpin*, *Move pin left/right*, *Minimize/Restore*, *Move to workspace*, *Other workspaces*, *Close / Close all*).
+- **Zero-Copy Live GPU Hover Previews**: Uses Wayland DMA-BUF (`ScreencopyView`) to display live window thumbnails on hover with inline close buttons.
 
 ## Installation (Omarchy)
 
 ```bash
 omarchy plugin add https://github.com/gabenavarro/omarchy-taskbar.git --enable
+```
+
+Optional recommended setup for a Windows 10-inspired top bar with centered apps and right-aligned clock:
+
+1. Disable the separate floating dock:
+   ```bash
+   omarchy plugin disable omarchy.dock
+   ```
+2. Place `gabenavarro.taskbar` in `bar.layout.center` and `omarchy.clock` in `bar.layout.right` in `~/.config/omarchy/shell.json`.
+3. Optionally create `~/.config/omarchy/themed/shell.toml.tpl` with `size-horizontal = 30` (under `[bar]`) and re-apply your theme (`omarchy theme set "$(omarchy theme current)"`) for a 30px bar.
+
+## Configuration
+
+Pinned apps are stored in `~/.config/omarchy/taskbar.json` and hot-reloaded on save:
+
+```json
+{
+  "pinned": [
+    "org.gnome.Nautilus",
+    "firefox",
+    "chromium",
+    "com.mitchellh.ghostty",
+    "omacalc",
+    "omawrite",
+    "YouTube"
+  ]
+}
+```
+
+Per-widget options in `~/.config/omarchy/shell.json`:
+
+| Key | Default | Description |
+|---|---|---|
+| `iconSize` | `19` | Icon size in logical pixels (`14–28`, auto-clamped to bar thickness) |
+| `hoverDelayMs` | `240` | Hover delay in ms before live thumbnail preview opens |
+| `showHoverPreviews` | `true` | Enable/disable live GPU hover preview popups |
+| `isolateWorkspaces` | `true` | Show only active-workspace windows alongside pinned apps |
+
+## Development & Tests
+
+Validate the Omarchy plugin manifest and run unit tests:
+
+```bash
+omarchy plugin validate .
+node --test tests/taskbar-model.test.mjs
 ```
 
 ## Roadmap
