@@ -290,6 +290,104 @@ function hitTestDropTarget(pointerX, pointerY, targetRects) {
   return null
 }
 
+function computeWorkspaceCardWidth(monitorWidth, monitorHeight, stageHeight, paddingX, minCardWidth, maxCardWidth) {
+  var monW = Number(monitorWidth) || 0
+  var monH = Number(monitorHeight) || 0
+  var stageH = Math.max(1, Number(stageHeight) || 66)
+  var padX = Math.max(0, Number(paddingX) || 0)
+  var minW = Math.max(1, Number(minCardWidth) || 168)
+  var maxW = Math.max(minW, Number(maxCardWidth) || 220)
+  var rawAspect = (monW > 0 && monH > 0) ? (monW / monH) : (16 / 10)
+  var aspect = Math.max(1.55, Math.min(2.65, rawAspect))
+  return Math.round(Math.max(minW, Math.min(maxW, stageH * aspect + padX)))
+}
+
+function buildMiniDesktopWindows(windows, monitorRect, stageWidth, stageHeight, maxLiveCount) {
+  var stageW = Number(stageWidth) || 0
+  var stageH = Number(stageHeight) || 0
+  if (stageW <= 0 || stageH <= 0) return []
+
+  var list = Array.isArray(windows) ? windows : []
+  var visible = []
+  for (var i = 0; i < list.length; i++) {
+    var win = list[i]
+    if (!win || !win.address || win.minimized === true) continue
+    visible.push(win)
+  }
+  if (visible.length === 0) return []
+
+  // Sort bottom-to-top painting order: topmost window ends up last.
+  visible.sort(function(a, b) {
+    var actA = a.activated ? 1 : 0
+    var actB = b.activated ? 1 : 0
+    if (actA !== actB) return actA - actB
+
+    var histA = isFinite(Number(a.focusHistoryID)) ? Number(a.focusHistoryID) : 9999
+    var histB = isFinite(Number(b.focusHistoryID)) ? Number(b.focusHistoryID) : 9999
+    if (histA !== histB) return histB - histA
+
+    var areaA = Math.max(0, Number(a.width) || 0) * Math.max(0, Number(a.height) || 0)
+    var areaB = Math.max(0, Number(b.width) || 0) * Math.max(0, Number(b.height) || 0)
+    if (areaA !== areaB) return areaB - areaA
+
+    var addrA = String(a.address || "")
+    var addrB = String(b.address || "")
+    if (addrA < addrB) return -1
+    if (addrA > addrB) return 1
+    return 0
+  })
+
+  var rect = monitorRect && typeof monitorRect === "object" ? monitorRect : {}
+  var monX = Number(rect.x) || 0
+  var monY = Number(rect.y) || 0
+  var monW = Number(rect.width) > 0 ? Number(rect.width) : 1920
+  var monH = Number(rect.height) > 0 ? Number(rect.height) : 1080
+  var cap = maxLiveCount === undefined ? 8 : Math.max(0, Math.floor(Number(maxLiveCount) || 0))
+  var minW = Math.min(10, stageW)
+  var minH = Math.min(8, stageH)
+  var liveStart = Math.max(0, visible.length - cap)
+
+  var out = []
+  for (var j = 0; j < visible.length; j++) {
+    var item = visible[j]
+    var winW = Number(item.width) || 0
+    var winH = Number(item.height) || 0
+    var winX = Number(item.x) || 0
+    var winY = Number(item.y) || 0
+
+    var x, y, w, h
+    if (winW > 0 && winH > 0) {
+      var relX = ((winX - monX) / monW) * stageW
+      var relY = ((winY - monY) / monH) * stageH
+      var relR = ((winX - monX + winW) / monW) * stageW
+      var relB = ((winY - monY + winH) / monH) * stageH
+
+      x = Math.max(0, Math.min(stageW - minW, Math.round(relX)))
+      y = Math.max(0, Math.min(stageH - minH, Math.round(relY)))
+      var clampedR = Math.min(stageW, Math.max(x + minW, Math.round(relR)))
+      var clampedB = Math.min(stageH, Math.max(y + minH, Math.round(relB)))
+      w = Math.max(minW, Math.min(stageW - x, clampedR - x))
+      h = Math.max(minH, Math.min(stageH - y, clampedB - y))
+    } else {
+      w = Math.max(minW, Math.round(stageW * 0.56))
+      h = Math.max(minH, Math.round(stageH * 0.64))
+      x = Math.max(0, Math.round((stageW - w) / 2))
+      y = Math.max(0, Math.round((stageH - h) / 2))
+    }
+
+    out.push({
+      win: item,
+      x: x,
+      y: y,
+      width: w,
+      height: h,
+      activated: Boolean(item.activated),
+      useLiveCapture: j >= liveStart
+    })
+  }
+  return out
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     blockOf: blockOf,
@@ -301,6 +399,8 @@ if (typeof module !== "undefined") {
     fitPreviewSize: fitPreviewSize,
     moveGridSelection: moveGridSelection,
     stepWorkspaceIndex: stepWorkspaceIndex,
-    hitTestDropTarget: hitTestDropTarget
+    hitTestDropTarget: hitTestDropTarget,
+    computeWorkspaceCardWidth: computeWorkspaceCardWidth,
+    buildMiniDesktopWindows: buildMiniDesktopWindows
   }
 }
