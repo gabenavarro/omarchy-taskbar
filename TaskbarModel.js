@@ -295,6 +295,41 @@ function movePin(pinned, key, delta) {
   return list
 }
 
+function normalizeWorkspaceNames(source) {
+  if (!source || typeof source !== "object" || Array.isArray(source)) return {}
+  var numericKeys = []
+  for (var key in source) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue
+    var cleanKey = String(key || "").trim()
+    if (!/^[1-9][0-9]*$/.test(cleanKey)) continue
+    var cleanVal = clampPlainText(source[key], 24)
+    if (cleanVal !== "") numericKeys.push({ key: cleanKey, val: cleanVal })
+  }
+  numericKeys.sort(function(a, b) { return Number(a.key) - Number(b.key) })
+  var out = {}
+  for (var i = 0; i < numericKeys.length; i++) {
+    out[numericKeys[i].key] = numericKeys[i].val
+  }
+  return out
+}
+
+function serializeTaskbarConfig(pinned, accentMode, customAccentColor, workspaceNames) {
+  var payload = {
+    pinned: normalizePinnedIds(pinned)
+  }
+  if (accentMode) {
+    payload.accentMode = normalizeAccentMode(accentMode)
+  }
+  if (isValidHexColor(customAccentColor)) {
+    payload.customAccentColor = String(customAccentColor).trim()
+  }
+  var cleanNames = normalizeWorkspaceNames(workspaceNames)
+  if (Object.keys(cleanNames).length > 0) {
+    payload.workspaceNames = cleanNames
+  }
+  return JSON.stringify(payload, null, 2) + "\n"
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     MINIMIZED_WORKSPACE: MINIMIZED_WORKSPACE,
@@ -319,6 +354,8 @@ if (typeof module !== "undefined") {
     pickNextWindow: pickNextWindow,
     pinApp: pinApp,
     unpinApp: unpinApp,
-    movePin: movePin
+    movePin: movePin,
+    normalizeWorkspaceNames: normalizeWorkspaceNames,
+    serializeTaskbarConfig: serializeTaskbarConfig
   }
 }

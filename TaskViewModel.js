@@ -628,6 +628,177 @@ function moveSpatialSelection(cards, currentIndex, direction) {
   return bestIndex
 }
 
+function cleanInlineLabel(value, maxLen) {
+  var limit = typeof maxLen === "number" && maxLen > 0 ? Math.floor(maxLen) : 24
+  var cleaned = String(value === undefined || value === null ? "" : value)
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  if (cleaned.length <= limit) return cleaned
+  return cleaned.slice(0, Math.max(1, limit - 1)).trimEnd() + "\u2026"
+}
+
+function formatWorkspaceTitle(slot, customName, isGuest) {
+  var slotLabel = String(slot)
+  var name = cleanInlineLabel(customName, 24)
+  if (name !== "") {
+    return slotLabel + " \u00b7 " + name + (isGuest ? " (ext)" : "")
+  }
+  return isGuest ? ("Workspace " + slotLabel + " (ext)") : ("Workspace " + slotLabel)
+}
+
+function computeWorkspaceReorderPlan(orderedIds, fromIndex, toIndex) {
+  var raw = toArray(orderedIds)
+  var ids = []
+  for (var i = 0; i < raw.length; i++) {
+    var num = Math.floor(Number(raw[i]))
+    if (isFinite(num) && num >= 1 && ids.indexOf(num) === -1) ids.push(num)
+  }
+  var len = ids.length
+  if (len < 2) return { changed: false, newOrder: ids.slice(), mapping: {}, pairs: [] }
+
+  var from = Math.max(0, Math.min(len - 1, Math.floor(Number(fromIndex))))
+  var to = Math.max(0, Math.min(len - 1, Math.floor(Number(toIndex))))
+  if (!isFinite(from) || !isFinite(to) || from === to) {
+    return { changed: false, newOrder: ids.slice(), mapping: {}, pairs: [] }
+  }
+
+  var targetSlots = ids.slice().sort(function(a, b) { return a - b })
+  var movedOrder = ids.slice()
+  var dragged = movedOrder.splice(from, 1)[0]
+  movedOrder.splice(to, 0, dragged)
+
+  var mapping = {}
+  var pairs = []
+  for (var j = 0; j < len; j++) {
+    var oldId = movedOrder[j]
+    var newId = targetSlots[j]
+    mapping[oldId] = newId
+    if (oldId !== newId) {
+      pairs.push(oldId + ":" + newId)
+    }
+  }
+
+  return {
+    changed: pairs.length > 0,
+    newOrder: targetSlots,
+    mapping: mapping,
+    pairs: pairs
+  }
+}
+
+function hitTestWorkspaceReorderIndex(pointerX, cardRects, fromIndex) {
+  var rects = toArray(cardRects)
+  if (rects.length === 0) return null
+  var x = Number(pointerX)
+  if (!isFinite(x)) return null
+
+  var from = Math.max(0, Math.min(rects.length - 1, Math.floor(Number(fromIndex) || 0)))
+  var targetIndex = 0
+
+  if (x <= Number(rects[0].x) + Number(rects[0].width) / 2) {
+    targetIndex = 0
+  } else if (x >= Number(rects[rects.length - 1].x) + Number(rects[rects.length - 1].width) / 2) {
+    targetIndex = rects.length - 1
+  } else {
+    var bestDist = 1e12
+    for (var i = 0; i < rects.length; i++) {
+      var mid = Number(rects[i].x) + Number(rects[i].width) / 2
+      var dist = Math.abs(x - mid)
+      if (dist < bestDist) {
+        bestDist = dist
+        targetIndex = i
+      }
+    }
+  }
+
+  var targetRect = rects[targetIndex]
+  var indicatorX
+  if (targetIndex > from) {
+    indicatorX = Number(targetRect.x) + Number(targetRect.width) + 4
+  } else if (targetIndex < from) {
+    indicatorX = Number(targetRect.x) - 4
+  } else {
+    indicatorX = Number(targetRect.x) + Number(targetRect.width) / 2
+  }
+
+  return {
+    targetIndex: targetIndex,
+    indicatorX: Math.round(indicatorX)
+  }
+}
+
+function remapWorkspaceNames(workspaceNames, mapping) {
+  var next = {}
+  var source = workspaceNames && typeof workspaceNames === "object" ? workspaceNames : {}
+  var map = mapping && typeof mapping === "object" ? mapping : {}
+
+  for (var key in source) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue
+    var cleanKey = String(key || "").trim()
+    if (!/^[1-9][0-9]*$/.test(cleanKey)) continue
+    var cleanVal = cleanInlineLabel(source[key], 24)
+    if (cleanVal === "") continue
+    var destKey = map[cleanKey] !== undefined ? String(map[cleanKey]) : cleanKey
+    if (/^[1-9][0-9]*$/.test(destKey)) {
+      next[destKey] = cleanVal
+    }
+  }
+  return next
+}
+
+function safeSnapshotFilename(address) {
+  var value = String(address || "").trim()
+  if (value && value.indexOf("0x") !== 0) value = "0x" + value
+  if (!/^0x[0-9a-fA-F]+$/.test(value)) return ""
+  return value.toLowerCase() + ".jpg"
+}
+
+function pruneSnapshotCache(cacheMap, liveAddresses, maxEntries) {
+  var source = cacheMap && typeof cacheMap === "object" ? cacheMap : {}
+  var liveList = toArray(liveAddresses)
+  var liveSet = {}
+  for (var i = 0; i < liveList.length; i++) {
+    var addr = String(liveList[i] || "").trim().toLowerCase()
+    if (addr) liveSet[addr] = true
+  }
+
+  var limit = maxEntries === undefined ? 24 : Math.max(0, Math.floor(Number(maxEntries) || 0))
+  var alive = []
+  var removed = []
+
+  for (var key in source) {
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue
+    var normKey = String(key || "").trim().toLowerCase()
+    var entry = source[key]
+    if (!entry) continue
+    if (!liveSet[normKey]) {
+      if (entry.filename) removed.push(entry.filename)
+      continue
+    }
+    alive.push({
+      key: key,
+      entry: entry,
+      capturedAt: Number(entry.capturedAt) || 0
+    })
+  }
+
+  alive.sort(function(a, b) { return a.capturedAt - b.capturedAt })
+  while (alive.length > limit) {
+    var evicted = alive.shift()
+    if (evicted && evicted.entry && evicted.entry.filename) {
+      removed.push(evicted.entry.filename)
+    }
+  }
+
+  var kept = {}
+  for (var j = 0; j < alive.length; j++) {
+    kept[alive[j].key] = alive[j].entry
+  }
+
+  return { kept: kept, removed: removed }
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     blockOf: blockOf,
@@ -644,6 +815,12 @@ if (typeof module !== "undefined") {
     hitTestDropTarget: hitTestDropTarget,
     computeWorkspaceCardWidth: computeWorkspaceCardWidth,
     buildMiniDesktopWindows: buildMiniDesktopWindows,
-    computeOverlayInsets: computeOverlayInsets
+    computeOverlayInsets: computeOverlayInsets,
+    formatWorkspaceTitle: formatWorkspaceTitle,
+    computeWorkspaceReorderPlan: computeWorkspaceReorderPlan,
+    hitTestWorkspaceReorderIndex: hitTestWorkspaceReorderIndex,
+    remapWorkspaceNames: remapWorkspaceNames,
+    safeSnapshotFilename: safeSnapshotFilename,
+    pruneSnapshotCache: pruneSnapshotCache
   }
 }

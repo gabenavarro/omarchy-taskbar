@@ -159,3 +159,26 @@ test("pickWallpaperAccent picks vibrant wallpaper color and handles edge cases",
   assert.equal(TaskbarModel.pickWallpaperAccent("", "#112233"), "#112233");
 });
 
+test("normalizeWorkspaceNames and serializeTaskbarConfig preserve fields safely", () => {
+  const normalized = TaskbarModel.normalizeWorkspaceNames({
+    "12": "  Logs \n Tail ",
+    "bad": "Ignore",
+    "0": "Zero",
+    "2": "  ",
+    "1": "Code".repeat(10)
+  });
+  assert.deepEqual(Object.keys(normalized), ["1", "12"]);
+  assert.equal(normalized["12"], "Logs Tail");
+  assert.equal(normalized["1"].length, 24);
+  assert.equal(normalized["1"].endsWith("\u2026"), true);
+
+  const json = TaskbarModel.serializeTaskbarConfig(["firefox"], "wallpaper", "#E3566F", normalized);
+  const parsed = JSON.parse(json);
+  assert.deepEqual(parsed, {
+    pinned: ["firefox"],
+    accentMode: "wallpaper",
+    customAccentColor: "#E3566F",
+    workspaceNames: normalized
+  });
+});
+

@@ -14,6 +14,13 @@ Item {
 
   property var screen: null
   property bool captureBaseOpacity: true
+  property bool reordering: false
+
+  signal reorderFinished(bool ok)
+
+  readonly property string reorderScriptPath: decodeURIComponent(
+    String(Qt.resolvedUrl("scripts/reorder-workspaces.sh")).replace(/^file:\/\//, "")
+  )
 
   readonly property var monitor: screen ? Hyprland.monitorFor(screen) : Hyprland.focusedMonitor
   readonly property string monitorName: monitor ? String(monitor.name || "") : ""
@@ -289,6 +296,33 @@ Item {
       dispatch("hl.dsp.focus({ workspace = \"" + ws + "\" })", "workspace " + ws)
     }
     scheduleRefresh(true, true)
+  }
+
+  Process {
+    id: reorderProc
+    onExited: function(exitCode) {
+      root.reordering = false
+      root.refreshModes()
+      root.refreshAll()
+      root.scheduleRefresh(true, true)
+      root.reorderFinished(exitCode === 0)
+    }
+  }
+
+  function reorderWorkspaces(pairs) {
+    if (root.reordering || reorderProc.running) return false
+    var list = toList(pairs)
+    var validPairs = []
+    for (var i = 0; i < list.length; i++) {
+      var p = String(list[i] || "").trim()
+      if (!/^[1-9][0-9]*:[1-9][0-9]*$/.test(p)) return false
+      validPairs.push(p)
+    }
+    if (validPairs.length === 0) return false
+    root.reordering = true
+    reorderProc.command = [root.reorderScriptPath].concat(validPairs)
+    reorderProc.running = true
+    return true
   }
 
   // Normalized list of windows across workspaces.

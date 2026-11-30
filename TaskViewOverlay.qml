@@ -22,8 +22,19 @@ Item {
   property string activeMonitorName: ""
 
   readonly property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/taskbar.json"
+  property var configPinnedKeys: []
   property string configAccentMode: ""
   property string configCustomAccentColor: ""
+  property var configWorkspaceNames: ({})
+
+  // Featherweight tmpfs snapshot cache ($XDG_RUNTIME_DIR/omarchy-taskbar-cache)
+  readonly property string snapshotCacheDir: {
+    var rt = String(Quickshell.env("XDG_RUNTIME_DIR") || "").trim()
+    return rt !== "" ? (rt + "/omarchy-taskbar-cache") : ""
+  }
+  property bool cacheDirReady: false
+  property var snapshotMeta: ({})
+  property int snapshotRevision: 0
 
   readonly property string effectiveAccentMode: {
     if (configAccentMode !== "") return TaskbarModel.normalizeAccentMode(configAccentMode)
@@ -53,32 +64,134 @@ Item {
   function loadConfig(rawText) {
     var text = String(rawText || "").trim()
     if (!text) {
+      root.configPinnedKeys = []
       root.configAccentMode = ""
       root.configCustomAccentColor = ""
+      root.configWorkspaceNames = ({})
       return
     }
     try {
       var parsed = JSON.parse(text)
       if (parsed && typeof parsed === "object") {
+        root.configPinnedKeys = Array.isArray(parsed.pinned)
+          ? TaskbarModel.normalizePinnedIds(parsed.pinned)
+          : []
         root.configAccentMode = parsed.accentMode
           ? TaskbarModel.normalizeAccentMode(parsed.accentMode)
           : ""
         root.configCustomAccentColor = TaskbarModel.isValidHexColor(parsed.customAccentColor)
           ? String(parsed.customAccentColor).trim()
           : ""
+        root.configWorkspaceNames = TaskbarModel.normalizeWorkspaceNames(parsed.workspaceNames)
         return
       }
     } catch (e) {
       console.warn("gabenavarro.taskbar TaskViewOverlay: invalid taskbar.json:", e)
     }
+    root.configPinnedKeys = []
     root.configAccentMode = ""
     root.configCustomAccentColor = ""
+    root.configWorkspaceNames = ({})
+  }
+
+  function saveWorkspaceNames(nextNames) {
+    var normalized = TaskbarModel.normalizeWorkspaceNames(nextNames)
+    root.configWorkspaceNames = normalized
+    configFile.setText(TaskbarModel.serializeTaskbarConfig(
+      root.configPinnedKeys,
+      root.configAccentMode,
+      root.configCustomAccentColor,
+      normalized
+    ))
+  }
+
+  function setWorkspaceName(wsId, name) {
+    var key = String(Math.floor(Number(wsId) || 0))
+    if (!/^[1-9][0-9]*$/.test(key)) return
+    var next = Object.assign({}, root.configWorkspaceNames)
+    var cleaned = TaskbarModel.clampPlainText(name, 24)
+    if (cleaned === "") delete next[key]
+    else next[key] = cleaned
+    saveWorkspaceNames(next)
+  }
+
+  function remapWorkspaceNamesAfterReorder(mapping) {
+    if (!mapping || typeof mapping !== "object") return
+    var next = TaskViewModel.remapWorkspaceNames(root.configWorkspaceNames, mapping)
+    if (JSON.stringify(next) !== JSON.stringify(root.configWorkspaceNames)) {
+      saveWorkspaceNames(next)
+    }
+  }
+
+  function workspaceDisplayTitle(ws) {
+    if (!ws) return ""
+    var custom = root.configWorkspaceNames[String(ws.id)] || ""
+    return TaskViewModel.formatWorkspaceTitle(ws.slot, custom, ws.isGuest === true)
+  }
+
+  function workspaceSlotTitle(wsId, slotsPerMonitor) {
+    var slot = TaskViewModel.slotOf(wsId, slotsPerMonitor)
+    var custom = root.configWorkspaceNames[String(wsId)] || ""
+    return TaskViewModel.formatWorkspaceTitle(slot, custom, false)
+  }
+
+  function cachedSnapshotUrl(address) {
+    if (!root.snapshotCacheDir) return ""
+    var filename = TaskViewModel.safeSnapshotFilename(address)
+    if (!filename) return ""
+    var key = String(address || "").trim().toLowerCase()
+    var entry = root.snapshotMeta[key]
+    if (!entry || !entry.filename) return ""
+    return Util.fileUrl(root.snapshotCacheDir + "/" + entry.filename) + "?v=" + entry.rev
+  }
+
+  function recordSnapshotFromItem(item, address) {
+    if (!root.opened || !root.snapshotCacheDir || !root.cacheDirReady || !item) return
+    if (item.width < 16 || item.height < 16) return
+    var filename = TaskViewModel.safeSnapshotFilename(address)
+    if (!filename) return
+    var key = String(address || "").trim().toLowerCase()
+    var now = Date.now()
+    var existing = root.snapshotMeta[key]
+    if (existing && (now - Number(existing.capturedAt || 0)) < 15000) return
+
+    var fullPath = root.snapshotCacheDir + "/" + filename
+    item.grabToImage(function(result) {
+      if (!result) return
+      if (!result.saveToFile(fullPath)) return
+      var next = Object.assign({}, root.snapshotMeta)
+      root.snapshotRevision += 1
+      next[key] = {
+        filename: filename,
+        capturedAt: Date.now(),
+        rev: root.snapshotRevision
+      }
+      root.snapshotMeta = next
+    }, Qt.size(480, 270))
+  }
+
+  function pruneSnapshots(windows) {
+    if (!root.snapshotCacheDir || !root.cacheDirReady) return
+    var liveAddrs = []
+    var list = TaskViewModel.toArray ? TaskViewModel.toArray(windows) : (windows || [])
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].address) liveAddrs.push(list[i].address)
+    }
+    var res = TaskViewModel.pruneSnapshotCache(root.snapshotMeta, liveAddrs, 24)
+    if (res.removed.length > 0) {
+      root.snapshotMeta = res.kept
+      var rmPaths = res.removed.map(function(fname) {
+        return root.snapshotCacheDir + "/" + fname
+      })
+      Util.execArgv(["rm", "-f"].concat(rmPaths))
+    }
   }
 
   FileView {
     id: configFile
     path: root.configPath
     watchChanges: true
+    atomicWrites: true
     printErrors: false
     onLoaded: root.loadConfig(text())
     onLoadFailed: root.loadConfig("")
@@ -88,6 +201,10 @@ Item {
   function open(payloadJson) {
     var focused = Hyprland.focusedMonitor
     root.activeMonitorName = focused ? String(focused.name || "") : ""
+    if (root.snapshotCacheDir && !root.cacheDirReady) {
+      Util.execArgv(["mkdir", "-p", root.snapshotCacheDir])
+      root.cacheDirReady = true
+    }
     wallpaperAccent.refresh(false)
     configFile.reload()
     Hyprland.refreshMonitors()
@@ -212,6 +329,18 @@ Item {
       property real dragY: 0
       property var hoveredDropTarget: null
 
+      // Workspace drag-to-reorder & inline rename state
+      property bool wsDragActive: false
+      property int wsDragId: -1
+      property string wsDragLabel: ""
+      property int wsDragFromIndex: -1
+      property int wsDragTargetIndex: -1
+      property real wsDragX: 0
+      property real wsDragY: 0
+      property real wsDragIndicatorX: -1
+      property int renamingWorkspaceId: -1
+      property string renameDraft: ""
+
       readonly property var monitorWorkspaces: TaskViewModel.buildMonitorWorkspaces(
         backend.rawWorkspaces,
         backend.rawWindows,
@@ -220,6 +349,14 @@ Item {
         backend.monitorName,
         backend.activeWorkspaceId
       )
+
+      readonly property var ownBlockWorkspaces: {
+        var out = []
+        for (var i = 0; i < monitorWorkspaces.length; i++) {
+          if (monitorWorkspaces[i] && !monitorWorkspaces[i].isGuest) out.push(monitorWorkspaces[i])
+        }
+        return out
+      }
 
       readonly property int effectiveSelectedWorkspaceId: {
         var list = monitorWorkspaces
@@ -261,6 +398,85 @@ Item {
         dragActive = false
         dragWin = null
         hoveredDropTarget = null
+      }
+
+      function clearWsDrag() {
+        wsDragActive = false
+        wsDragId = -1
+        wsDragLabel = ""
+        wsDragFromIndex = -1
+        wsDragTargetIndex = -1
+        wsDragIndicatorX = -1
+      }
+
+      function startRename(wsId) {
+        if (!(wsId >= 1)) return
+        clearDrag()
+        clearWsDrag()
+        selectedWorkspaceId = wsId
+        renameDraft = root.configWorkspaceNames[String(wsId)] || ""
+        renamingWorkspaceId = wsId
+      }
+
+      function commitRename() {
+        if (!(renamingWorkspaceId >= 1)) return
+        var id = renamingWorkspaceId
+        var draft = renameDraft
+        renamingWorkspaceId = -1
+        root.setWorkspaceName(id, draft)
+        if (root.opened && surface.isPrimaryInput) {
+          Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+        }
+      }
+
+      function cancelRename() {
+        if (!(renamingWorkspaceId >= 1)) return
+        renamingWorkspaceId = -1
+        if (root.opened && surface.isPrimaryInput) {
+          Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+        }
+      }
+
+      function ownBlockIndexOf(wsId) {
+        for (var i = 0; i < ownBlockWorkspaces.length; i++) {
+          if (ownBlockWorkspaces[i].id === wsId) return i
+        }
+        return -1
+      }
+
+      function updateWorkspaceDrag(px) {
+        var rects = []
+        for (var i = 0; i < wsRepeater.count; i++) {
+          var item = wsRepeater.itemAt(i)
+          if (!item || !item.visible || item.wsData.isGuest) continue
+          var pos = item.mapToItem(overlayContent, 0, 0)
+          rects.push({
+            index: rects.length,
+            id: item.wsData.id,
+            x: pos.x,
+            width: item.width
+          })
+        }
+        var hit = TaskViewModel.hitTestWorkspaceReorderIndex(px, rects, wsDragFromIndex)
+        if (hit) {
+          wsDragTargetIndex = hit.targetIndex
+          wsDragIndicatorX = hit.indicatorX
+        } else {
+          wsDragTargetIndex = wsDragFromIndex
+          wsDragIndicatorX = -1
+        }
+      }
+
+      function performWorkspaceReorder(fromIdx, toIdx) {
+        if (backend.reordering) return
+        var ownIds = ownBlockWorkspaces.map(function(ws) { return ws.id })
+        var plan = TaskViewModel.computeWorkspaceReorderPlan(ownIds, fromIdx, toIdx)
+        if (!plan.changed) return
+        root.remapWorkspaceNamesAfterReorder(plan.mapping)
+        if (plan.mapping[selectedWorkspaceId] !== undefined) {
+          selectedWorkspaceId = plan.mapping[selectedWorkspaceId]
+        }
+        backend.reorderWorkspaces(plan.pairs)
       }
 
       function modeGlyph(mode) {
@@ -340,16 +556,21 @@ Item {
         function onOpenedChanged() {
           if (root.opened) {
             surface.clearDrag()
+            surface.clearWsDrag()
+            surface.renamingWorkspaceId = -1
             surface.selectedWorkspaceId = backend.activeWorkspaceId
             surface.selectedWindowIndex = 0
             var ids = surface.monitorWorkspaces.map(function(ws) { return ws.id })
             backend.ensureModesForWorkspaces(ids)
+            root.pruneSnapshots(backend.rawWindows)
             if (surface.isPrimaryInput) {
               Qt.callLater(function() { keyCatcher.forceActiveFocus() })
             }
           } else {
             wsHoverTimer.stop()
             surface.clearDrag()
+            surface.clearWsDrag()
+            surface.renamingWorkspaceId = -1
           }
         }
       }
@@ -428,7 +649,10 @@ Item {
               root.activeMonitorName = surface.monitorName
             }
           }
-          onClicked: root.close()
+          onClicked: {
+            if (surface.renamingWorkspaceId >= 1) surface.commitRename()
+            else root.close()
+          }
         }
 
         Timer {
@@ -436,7 +660,7 @@ Item {
           interval: 120
           repeat: false
           onTriggered: {
-            if (!surface.dragActive && surface.pendingHoverWorkspaceId >= 1) {
+            if (!surface.dragActive && !surface.wsDragActive && surface.renamingWorkspaceId === -1 && surface.pendingHoverWorkspaceId >= 1) {
               surface.selectWorkspace(surface.pendingHoverWorkspaceId)
             }
           }
@@ -450,16 +674,37 @@ Item {
           Keys.priority: Keys.BeforeItem
           Keys.onPressed: function(event) {
             if (!root.opened) return
+            if (surface.renamingWorkspaceId >= 1) return
 
             if (event.key === Qt.Key_Escape) {
-              if (surface.dragActive) surface.clearDrag()
+              if (surface.wsDragActive) surface.clearWsDrag()
+              else if (surface.dragActive) surface.clearDrag()
               else root.close()
+              event.accepted = true
+              return
+            }
+
+            if (event.key === Qt.Key_F2) {
+              if (surface.effectiveSelectedWorkspaceId >= 1) {
+                surface.startRename(surface.effectiveSelectedWorkspaceId)
+              }
               event.accepted = true
               return
             }
 
             if (event.key === Qt.Key_Tab && (event.modifiers & Qt.MetaModifier)) {
               root.close()
+              event.accepted = true
+              return
+            }
+
+            if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)
+                && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
+              var ownIdx = surface.ownBlockIndexOf(surface.effectiveSelectedWorkspaceId)
+              var delta = event.key === Qt.Key_Left ? -1 : 1
+              if (ownIdx >= 0 && ownIdx + delta >= 0 && ownIdx + delta < surface.ownBlockWorkspaces.length) {
+                surface.performWorkspaceReorder(ownIdx, ownIdx + delta)
+              }
               event.accepted = true
               return
             }
@@ -655,11 +900,12 @@ Item {
                         : (isSelected
                           ? Util.alpha(Commons.Color.popups.background, 0.94)
                           : Util.alpha(Commons.Color.popups.background, isHovered ? 0.86 : 0.68))
-                      border.width: (isDropHovered || isSelected) ? 2 : 1
-                      border.color: (isDropHovered || isSelected)
+                      border.width: (isDropHovered || isSelected || surface.renamingWorkspaceId === wsCardDelegate.wsData.id) ? 2 : 1
+                      border.color: (isDropHovered || isSelected || surface.renamingWorkspaceId === wsCardDelegate.wsData.id)
                         ? root.effectiveAccentColor
                         : Util.alpha(Commons.Color.popups.border, isHovered ? 0.9 : 0.55)
                       scale: isDropHovered ? 1.04 : 1.0
+                      opacity: (surface.wsDragActive && surface.wsDragId === wsCardDelegate.wsData.id) ? 0.35 : 1.0
 
                       Behavior on scale {
                         NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic }
@@ -674,29 +920,81 @@ Item {
                         spacing: Style.space(6)
 
                         Item {
+                          id: wsHeaderItem
                           width: parent.width
                           height: Style.space(18)
 
-                          Row {
+                          // Inline rename field when active
+                          Rectangle {
                             anchors.left: parent.left
+                            anchors.right: badgesRow.left
+                            anchors.rightMargin: Style.space(6)
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: Style.space(5)
+                            height: Style.space(20)
+                            radius: Math.max(3, Style.cornerRadius - 1)
+                            visible: surface.renamingWorkspaceId === wsCardDelegate.wsData.id
+                            color: Util.alpha(Commons.Color.background, 0.92)
+                            border.width: 1
+                            border.color: root.effectiveAccentColor
+
+                            TextInput {
+                              id: renameInput
+                              anchors.fill: parent
+                              anchors.leftMargin: Style.space(5)
+                              anchors.rightMargin: Style.space(5)
+                              verticalAlignment: TextInput.AlignVCenter
+                              color: Commons.Color.popups.text
+                              selectionColor: Util.alpha(root.effectiveAccentColor, 0.45)
+                              selectedTextColor: Commons.Color.popups.text
+                              font.family: Style.font.family
+                              font.pixelSize: Style.font.caption
+                              maximumLength: 24
+                              selectByMouse: true
+                              clip: true
+                              text: surface.renamingWorkspaceId === wsCardDelegate.wsData.id ? surface.renameDraft : ""
+                              onTextEdited: surface.renameDraft = text
+                              Keys.onReturnPressed: surface.commitRename()
+                              Keys.onEnterPressed: surface.commitRename()
+                              Keys.onEscapePressed: surface.cancelRename()
+                              onVisibleChanged: {
+                                if (visible) {
+                                  text = surface.renameDraft
+                                  Qt.callLater(function() {
+                                    renameInput.forceActiveFocus()
+                                    renameInput.selectAll()
+                                  })
+                                }
+                              }
+                            }
+                          }
+
+                          Item {
+                            anchors.left: parent.left
+                            anchors.right: badgesRow.left
+                            anchors.rightMargin: Style.space(6)
+                            anchors.verticalCenter: parent.verticalCenter
+                            height: parent.height
+                            visible: surface.renamingWorkspaceId !== wsCardDelegate.wsData.id
 
                             Rectangle {
+                              id: activeDot
                               width: Style.space(6)
                               height: Style.space(6)
                               radius: width / 2
+                              anchors.left: parent.left
                               anchors.verticalCenter: parent.verticalCenter
                               visible: wsCardDelegate.isActiveWs
                               color: root.effectiveAccentColor
                             }
 
                             Text {
+                              anchors.left: activeDot.visible ? activeDot.right : parent.left
+                              anchors.leftMargin: activeDot.visible ? Style.space(5) : 0
+                              anchors.right: parent.right
                               anchors.verticalCenter: parent.verticalCenter
                               textFormat: Text.PlainText
-                              text: wsCardDelegate.wsData.isGuest
-                                ? ("Workspace " + wsCardDelegate.wsData.slot + " (ext)")
-                                : ("Workspace " + wsCardDelegate.wsData.slot)
+                              elide: Text.ElideRight
+                              text: root.workspaceDisplayTitle(wsCardDelegate.wsData)
                               color: isSelected ? Commons.Color.popups.text : Util.alpha(Commons.Color.popups.text, 0.88)
                               font.family: Style.font.family
                               font.pixelSize: Style.font.caption
@@ -705,6 +1003,7 @@ Item {
                           }
 
                           Row {
+                            id: badgesRow
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: Style.space(5)
@@ -893,11 +1192,18 @@ Item {
                     MouseArea {
                       id: wsCardMouse
                       anchors.fill: parent
+                      enabled: surface.renamingWorkspaceId !== wsCardDelegate.wsData.id
                       hoverEnabled: true
-                      acceptedButtons: Qt.LeftButton
-                      cursorShape: Qt.PointingHandCursor
+                      acceptedButtons: Qt.LeftButton | Qt.RightButton
+                      preventStealing: true
+                      cursorShape: surface.wsDragActive ? Qt.ClosedHandCursor : Qt.PointingHandCursor
+
+                      property real pressX: 0
+                      property real pressY: 0
+                      property bool didWsDrag: false
+
                       onEntered: {
-                        if (!surface.dragActive) {
+                        if (!surface.dragActive && !surface.wsDragActive && surface.renamingWorkspaceId === -1) {
                           surface.pendingHoverWorkspaceId = wsCardDelegate.wsData.id
                           wsHoverTimer.restart()
                         }
@@ -908,9 +1214,71 @@ Item {
                           surface.pendingHoverWorkspaceId = -1
                         }
                       }
-                      onClicked: {
+                      onPressed: function(mouse) {
+                        if (surface.renamingWorkspaceId >= 1 && surface.renamingWorkspaceId !== wsCardDelegate.wsData.id) {
+                          surface.commitRename()
+                        }
+                        if (mouse.button === Qt.RightButton) {
+                          wsHoverTimer.stop()
+                          surface.startRename(wsCardDelegate.wsData.id)
+                          return
+                        }
+                        if (mouse.button === Qt.LeftButton) {
+                          var mapped = mapToItem(overlayContent, mouse.x, mouse.y)
+                          pressX = mapped.x
+                          pressY = mapped.y
+                          didWsDrag = false
+                        }
+                      }
+                      onPositionChanged: function(mouse) {
+                        if (!(mouse.buttons & Qt.LeftButton)) return
+                        if (wsCardDelegate.wsData.isGuest || surface.ownBlockWorkspaces.length < 2 || surface.renamingWorkspaceId >= 1) return
+                        var mapped = mapToItem(overlayContent, mouse.x, mouse.y)
+                        var dist = Math.hypot(mapped.x - pressX, mapped.y - pressY)
+                        if (didWsDrag || dist > 10) {
+                          didWsDrag = true
+                          wsHoverTimer.stop()
+                          surface.wsDragActive = true
+                          surface.wsDragId = wsCardDelegate.wsData.id
+                          surface.wsDragLabel = root.workspaceDisplayTitle(wsCardDelegate.wsData)
+                          surface.wsDragFromIndex = surface.ownBlockIndexOf(wsCardDelegate.wsData.id)
+                          surface.wsDragX = mapped.x
+                          surface.wsDragY = mapped.y
+                          surface.updateWorkspaceDrag(mapped.x)
+                        }
+                      }
+                      onReleased: function(mouse) {
+                        if (mouse.button !== Qt.LeftButton) return
+                        if (didWsDrag && surface.wsDragActive) {
+                          var mapped = mapToItem(overlayContent, mouse.x, mouse.y)
+                          surface.updateWorkspaceDrag(mapped.x)
+                          var fromIdx = surface.wsDragFromIndex
+                          var toIdx = surface.wsDragTargetIndex
+                          surface.clearWsDrag()
+                          didWsDrag = false
+                          surface.performWorkspaceReorder(fromIdx, toIdx)
+                          Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+                          return
+                        }
+                        didWsDrag = false
                         wsHoverTimer.stop()
-                        surface.jumpToWorkspaceAndClose(wsCardDelegate.wsData.id)
+                        if (mouse.y <= Style.space(28)) {
+                          surface.selectWorkspace(wsCardDelegate.wsData.id)
+                        } else {
+                          surface.jumpToWorkspaceAndClose(wsCardDelegate.wsData.id)
+                        }
+                      }
+                      onDoubleClicked: function(mouse) {
+                        if (mouse.button === Qt.LeftButton && mouse.y <= Style.space(28) && !didWsDrag) {
+                          wsHoverTimer.stop()
+                          surface.startRename(wsCardDelegate.wsData.id)
+                        }
+                      }
+                      onCanceled: {
+                        if (didWsDrag) {
+                          didWsDrag = false
+                          surface.clearWsDrag()
+                        }
                       }
                     }
                   }
@@ -1058,7 +1426,7 @@ Item {
                   anchors.horizontalCenter: parent.horizontalCenter
                   textFormat: Text.PlainText
                   text: surface.effectiveSelectedWorkspaceId >= 1
-                    ? ("Workspace " + TaskViewModel.slotOf(surface.effectiveSelectedWorkspaceId, backend.slotsPerMonitor) + " is empty")
+                    ? (root.workspaceSlotTitle(surface.effectiveSelectedWorkspaceId, backend.slotsPerMonitor) + " is empty")
                     : "Workspace is empty"
                   color: Commons.Color.popups.text
                   font.family: Style.font.family
@@ -1082,7 +1450,7 @@ Item {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: surface.effectiveSelectedWorkspaceId >= 1
-                      ? ("Switch to Workspace " + TaskViewModel.slotOf(surface.effectiveSelectedWorkspaceId, backend.slotsPerMonitor))
+                      ? ("Switch to " + root.workspaceSlotTitle(surface.effectiveSelectedWorkspaceId, backend.slotsPerMonitor))
                       : "Switch Workspace"
                     color: Commons.Color.popups.text
                     font.family: Style.font.family
@@ -1371,8 +1739,22 @@ Item {
                             onLiveChanged: {
                               if (!live && captureSource && !hasContent) Qt.callLater(requestOneShot)
                             }
+                            onHasContentChanged: {
+                              if (hasContent && !winCard.isMinimized) snapshotCaptureTimer.restart()
+                            }
                             Component.onCompleted: {
                               if (captureSource && !live) Qt.callLater(requestOneShot)
+                            }
+                          }
+
+                          Timer {
+                            id: snapshotCaptureTimer
+                            interval: 250
+                            repeat: false
+                            onTriggered: {
+                              if (screencopy.hasContent && !winCard.isMinimized && winCard.win) {
+                                root.recordSnapshotFromItem(screencopy, winCard.win.address)
+                              }
                             }
                           }
 
@@ -1387,11 +1769,54 @@ Item {
                             }
                           }
 
+                          // Cached tmpfs snapshot for minimized or off-workspace windows
+                          Image {
+                            id: cachedSnapshotImg
+                            anchors.centerIn: parent
+                            readonly property var fitted: TaskViewModel.fitPreviewSize(
+                              winCard.win ? winCard.win.width : 0,
+                              winCard.win ? winCard.win.height : 0,
+                              previewStage.width,
+                              previewStage.height
+                            )
+                            width: fitted.width
+                            height: fitted.height
+                            source: winCard.win ? root.cachedSnapshotUrl(winCard.win.address) : ""
+                            fillMode: Image.PreserveAspectFit
+                            cache: false
+                            asynchronous: true
+                            smooth: true
+                            mipmap: true
+                            opacity: winCard.isMinimized ? 0.62 : 0.92
+                            visible: (!screencopy.hasContent || winCard.isMinimized) && status === Image.Ready
+                          }
+
+                          Rectangle {
+                            anchors.top: parent.top
+                            anchors.right: parent.right
+                            anchors.margins: Style.space(8)
+                            height: Style.space(18)
+                            width: cachedMinText.implicitWidth + Style.space(10)
+                            radius: Math.max(2, Style.cornerRadius)
+                            color: Util.alpha(Commons.Color.background, 0.78)
+                            visible: winCard.isMinimized && cachedSnapshotImg.visible
+
+                            Text {
+                              id: cachedMinText
+                              anchors.centerIn: parent
+                              textFormat: Text.PlainText
+                              text: "Minimized"
+                              color: Util.alpha(Commons.Color.popups.text, 0.85)
+                              font.family: Style.font.family
+                              font.pixelSize: Math.max(9, Style.font.caption - 2)
+                            }
+                          }
+
                           Column {
                             anchors.centerIn: parent
                             spacing: Style.space(8)
                             width: parent.width - Style.space(24)
-                            visible: !screencopy.hasContent || winCard.isMinimized
+                            visible: (!screencopy.hasContent || winCard.isMinimized) && !cachedSnapshotImg.visible
 
                             Image {
                               anchors.horizontalCenter: parent.horizontalCenter
@@ -1424,7 +1849,7 @@ Item {
                               textFormat: Text.PlainText
                               text: winCard.isMinimized
                                 ? "Minimized"
-                                : ("Workspace " + TaskViewModel.slotOf(surface.effectiveSelectedWorkspaceId, backend.slotsPerMonitor))
+                                : root.workspaceSlotTitle(surface.effectiveSelectedWorkspaceId, backend.slotsPerMonitor)
                               color: Util.alpha(Commons.Color.popups.text, 0.58)
                               font.family: Style.font.family
                               font.pixelSize: Style.font.caption
@@ -1435,6 +1860,55 @@ Item {
                     }
                 }
               }
+            }
+          }
+
+          // Vertical accent insertion bar during workspace drag-to-reorder
+          Rectangle {
+            id: wsReorderBar
+            z: 90
+            visible: surface.wsDragActive && surface.wsDragIndicatorX >= 0
+            x: Math.round(surface.wsDragIndicatorX - width / 2)
+            y: topStripBar.y + Style.space(14)
+            width: 3
+            height: topStripBar.height - Style.space(28)
+            radius: 1.5
+            color: root.effectiveAccentColor
+          }
+
+          // Floating workspace reorder ghost
+          Rectangle {
+            id: wsDragGhost
+            z: 100
+            visible: surface.wsDragActive && surface.wsDragId >= 1
+            x: Math.round(surface.wsDragX - width / 2)
+            y: Math.round(surface.wsDragY - height / 2)
+            width: Math.min(Style.space(240), Math.max(Style.space(150), wsGhostLabel.implicitWidth + Style.space(24)))
+            height: wsGhostLabel.implicitHeight + Style.space(14)
+            radius: Math.max(4, Style.cornerRadius)
+            color: Util.alpha(Commons.Color.popups.background, 0.96)
+            border.width: 2
+            border.color: root.effectiveAccentColor
+
+            Text {
+              id: wsGhostLabel
+              anchors.centerIn: parent
+              width: parent.width - Style.space(16)
+              horizontalAlignment: Text.AlignHCenter
+              elide: Text.ElideRight
+              textFormat: Text.PlainText
+              text: {
+                var dest = surface.wsDragTargetIndex >= 0 && surface.wsDragTargetIndex < surface.ownBlockWorkspaces.length
+                  ? surface.ownBlockWorkspaces[surface.wsDragTargetIndex].slot
+                  : ""
+                return dest !== ""
+                  ? ("Move " + surface.wsDragLabel + " → Slot " + dest)
+                  : surface.wsDragLabel
+              }
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.weight: Font.Medium
             }
           }
 
@@ -1449,14 +1923,14 @@ Item {
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: "Arrows/hjkl: Select · Tab: Workspaces · 1–9: Jump · Drag: Move · Enter: Focus · Del: Close · Esc: Exit"
+              text: "Arrows/hjkl: Select · Tab: Workspaces · Drag: Move/Reorder · F2/Dbl-Click: Rename · Enter: Focus · Del: Close · Esc: Exit"
               color: Util.alpha(Commons.Color.popups.text, 0.62)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
             }
           }
 
-          // Floating drag ghost following cursor during drag-and-drop
+          // Floating drag ghost following cursor during window drag-and-drop
           Rectangle {
             id: dragGhost
             z: 100
@@ -1513,7 +1987,7 @@ Item {
                   var slotNum = TaskViewModel.slotOf(surface.hoveredDropTarget.id, backend.slotsPerMonitor)
                   return surface.hoveredDropTarget.kind === "new"
                     ? ("Move to New Workspace " + slotNum)
-                    : ("Move to Workspace " + slotNum)
+                    : ("Move to " + root.workspaceSlotTitle(surface.hoveredDropTarget.id, backend.slotsPerMonitor))
                 }
                 color: surface.hoveredDropTarget ? root.effectiveAccentColor : Util.alpha(Commons.Color.popups.text, 0.68)
                 font.family: Style.font.family
