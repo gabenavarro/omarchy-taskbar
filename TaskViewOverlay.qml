@@ -46,6 +46,10 @@ Item {
     fallbackColor: Commons.Color.accent
   }
 
+  readonly property url wallpaperThumbUrl: wallpaperAccent.lastResolvedPath && !Util.isVideoPath(wallpaperAccent.lastResolvedPath)
+    ? Util.fileUrl(wallpaperAccent.lastResolvedPath)
+    : ""
+
   function loadConfig(rawText) {
     var text = String(rawText || "").trim()
     if (!text) {
@@ -121,6 +125,10 @@ Item {
         }
         return null
       }
+      readonly property real monitorX: targetMonitor ? Number(targetMonitor.x || 0) : 0
+      readonly property real monitorY: targetMonitor ? Number(targetMonitor.y || 0) : 0
+      readonly property real monitorW: width > 0 ? width : (modelData ? Number(modelData.width || 1920) : 1920)
+      readonly property real monitorH: height > 0 ? height : (modelData ? Number(modelData.height || 1080) : 1080)
 
       readonly property bool activeMatchesAnyScreen: {
         if (!root.activeMonitorName) return false
@@ -503,7 +511,7 @@ Item {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: Style.space(124)
+            height: Style.space(134)
             color: Util.alpha(Commons.Color.popups.background, 0.56)
 
             Rectangle {
@@ -574,9 +582,24 @@ Item {
                       && surface.hoveredDropTarget.id === wsData.id
                     readonly property bool isHovered: wsCardMouse.containsMouse || isDropHovered
                     readonly property string wsMode: backend.modes[wsData.id] || "dwindle"
+                    readonly property int visibleWindowCount: {
+                      var count = 0
+                      var list = wsData && Array.isArray(wsData.windows) ? wsData.windows : []
+                      for (var i = 0; i < list.length; i++) {
+                        if (list[i] && list[i].minimized !== true) count++
+                      }
+                      return count
+                    }
 
-                    width: Style.space(168)
-                    height: Style.space(92)
+                    width: TaskViewModel.computeWorkspaceCardWidth(
+                      surface.monitorW,
+                      surface.monitorH,
+                      Style.space(66),
+                      Style.space(16),
+                      Style.space(168),
+                      Style.space(220)
+                    )
+                    height: Style.space(102)
 
                     Rectangle {
                       id: wsCardBg
@@ -672,57 +695,152 @@ Item {
                           }
                         }
 
-                        // Mini workspace window collage / empty indicator
+                        // Miniature desktop preview: scaled wallpaper + positioned one-shot window thumbnails
                         Rectangle {
+                          id: miniDesktopStage
                           width: parent.width
                           height: parent.height - Style.space(24)
                           radius: Math.max(2, Style.cornerRadius - 1)
-                          color: Util.alpha(Commons.Color.background, 0.55)
+                          color: Util.alpha(Commons.Color.background, 0.65)
                           clip: true
 
-                          Text {
-                            anchors.centerIn: parent
-                            visible: wsCardDelegate.wsData.windowCount === 0
-                            textFormat: Text.PlainText
-                            text: "Empty"
-                            color: Util.alpha(Commons.Color.popups.text, 0.45)
-                            font.family: Style.font.family
-                            font.pixelSize: Math.max(10, Style.font.caption - 1)
+                          Image {
+                            anchors.fill: parent
+                            visible: root.wallpaperThumbUrl !== ""
+                            source: root.wallpaperThumbUrl
+                            sourceSize: Qt.size(280, 160)
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            cache: true
+                            smooth: true
+                            opacity: 0.9
                           }
 
-                          Grid {
-                            anchors.centerIn: parent
-                            visible: wsCardDelegate.wsData.windowCount > 0
-                            columns: Math.min(wsCardDelegate.wsData.windowCount, 4)
-                            spacing: Style.space(4)
+                          Rectangle {
+                            anchors.fill: parent
+                            color: Util.alpha(Commons.Color.background, 0.18)
+                          }
 
-                            Repeater {
-                              model: wsCardDelegate.wsData.windows.slice(0, 4)
-                              delegate: Rectangle {
-                                required property var modelData
-                                width: Style.space(28)
-                                height: Style.space(28)
-                                radius: Math.max(2, Style.cornerRadius - 1)
-                                color: modelData.activated
-                                  ? Util.alpha(root.effectiveAccentColor, 0.28)
-                                  : Util.alpha(Commons.Color.popups.text, 0.08)
-                                border.width: 1
-                                border.color: modelData.activated
-                                  ? Util.alpha(root.effectiveAccentColor, 0.75)
-                                  : Util.alpha(Commons.Color.popups.border, 0.35)
+                          Repeater {
+                            model: root.opened ? TaskViewModel.buildMiniDesktopWindows(
+                              wsCardDelegate.wsData.windows,
+                              {
+                                x: surface.monitorX,
+                                y: surface.monitorY,
+                                width: surface.monitorW,
+                                height: surface.monitorH
+                              },
+                              miniDesktopStage.width,
+                              miniDesktopStage.height,
+                              8
+                            ) : []
+
+                            delegate: Rectangle {
+                              id: miniWinItem
+                              required property var modelData
+
+                              x: modelData.x
+                              y: modelData.y
+                              width: modelData.width
+                              height: modelData.height
+                              radius: 2
+                              clip: true
+                              color: Util.alpha(Commons.Color.popups.background, 0.92)
+                              border.width: 1
+                              border.color: modelData.activated
+                                ? root.effectiveAccentColor
+                                : Util.alpha(Commons.Color.popups.border, 0.72)
+
+                              ScreencopyView {
+                                id: miniCapture
+                                anchors.fill: parent
+                                captureSource: (root.opened && surface.contentRevealed && miniWinItem.modelData.useLiveCapture && miniWinItem.modelData.win && miniWinItem.modelData.win.wayland)
+                                  ? miniWinItem.modelData.win.wayland
+                                  : null
+                                live: false
+                                paintCursor: false
+                                constraintSize: Qt.size(Math.max(16, Math.round(miniWinItem.width)), Math.max(16, Math.round(miniWinItem.height)))
+                                visible: hasContent
+
+                                function requestOneShot() {
+                                  if (!captureSource || !root.opened) return
+                                  captureFrame()
+                                  if (!hasContent && !retryCaptureTimer.running) {
+                                    retryCaptureTimer.restart()
+                                  }
+                                }
+
+                                onCaptureSourceChanged: {
+                                  if (captureSource) Qt.callLater(requestOneShot)
+                                }
+                                Component.onCompleted: {
+                                  if (captureSource) Qt.callLater(requestOneShot)
+                                }
+                              }
+
+                              Timer {
+                                id: retryCaptureTimer
+                                interval: 150
+                                repeat: false
+                                onTriggered: {
+                                  if (!miniCapture.hasContent && miniCapture.captureSource && root.opened && surface.contentRevealed) {
+                                    miniCapture.captureFrame()
+                                  }
+                                }
+                              }
+
+                              // Mini-chrome + icon fallback when frame isn't captured yet or window is buried past cap
+                              Item {
+                                anchors.fill: parent
+                                visible: !miniCapture.hasContent
+
+                                Rectangle {
+                                  anchors.top: parent.top
+                                  anchors.left: parent.left
+                                  anchors.right: parent.right
+                                  height: Math.min(4, Math.max(2, Math.round(parent.height * 0.14)))
+                                  color: miniWinItem.modelData.activated
+                                    ? Util.alpha(root.effectiveAccentColor, 0.65)
+                                    : Util.alpha(Commons.Color.popups.text, 0.14)
+                                }
 
                                 Image {
                                   anchors.centerIn: parent
-                                  width: Style.space(18)
-                                  height: Style.space(18)
-                                  sourceSize: Qt.size(36, 36)
-                                  source: backend.iconForKey(modelData.key)
+                                  width: Math.min(Style.space(16), Math.max(8, Math.min(parent.width, parent.height) - 6))
+                                  height: width
+                                  sourceSize: Qt.size(32, 32)
+                                  source: miniWinItem.modelData.win ? backend.iconForKey(miniWinItem.modelData.win.key) : ""
                                   fillMode: Image.PreserveAspectFit
                                   smooth: true
                                   mipmap: true
-                                  opacity: modelData.minimized ? 0.55 : 1.0
+                                  visible: parent.width >= 14 && parent.height >= 12
+                                  opacity: 0.85
                                 }
                               }
+                            }
+                          }
+
+                          Rectangle {
+                            anchors.centerIn: parent
+                            visible: wsCardDelegate.wsData.windowCount === 0 || wsCardDelegate.visibleWindowCount === 0
+                            height: Style.space(18)
+                            width: Math.min(parent.width - Style.space(8), emptyPillText.implicitWidth + Style.space(12))
+                            radius: height / 2
+                            color: Util.alpha(Commons.Color.background, 0.68)
+
+                            Text {
+                              id: emptyPillText
+                              anchors.centerIn: parent
+                              width: parent.width - Style.space(8)
+                              horizontalAlignment: Text.AlignHCenter
+                              elide: Text.ElideRight
+                              textFormat: Text.PlainText
+                              text: wsCardDelegate.wsData.windowCount === 0
+                                ? "Empty"
+                                : (wsCardDelegate.wsData.windowCount + " minimized")
+                              color: Util.alpha(Commons.Color.popups.text, 0.78)
+                              font.family: Style.font.family
+                              font.pixelSize: Math.max(9, Style.font.caption - 2)
                             }
                           }
                         }
@@ -760,7 +878,7 @@ Item {
                   id: newWorkspaceCard
                   visible: surface.nextFreeWsId >= 1
                   width: Style.space(112)
-                  height: Style.space(92)
+                  height: Style.space(102)
 
                   readonly property bool isDropHovered: surface.dragActive
                     && surface.hoveredDropTarget

@@ -130,3 +130,56 @@ test('hitTestDropTarget matches rect boundaries and ignores misses', () => {
   assert.deepEqual(model.hitTestDropTarget(390, 110, targets), { id: 3, kind: 'new' });
   assert.equal(model.hitTestDropTarget(270, 50, targets), null);
 });
+
+test('computeWorkspaceCardWidth adapts to 16:9, portrait, and 32:9 ultrawide within clamps', () => {
+  // 16:9 (1920x1080): aspect ~1.778 -> 66 * 1.778 + 16 = 133 -> clamped to min 168
+  assert.equal(model.computeWorkspaceCardWidth(1920, 1080, 66, 16, 168, 220), 168);
+  // Portrait (1080x1920): clamped aspect 1.55 -> min 168
+  assert.equal(model.computeWorkspaceCardWidth(1080, 1920, 66, 16, 168, 220), 168);
+  // Ultrawide 32:9 (5120x1440): aspect clamped to 2.65 -> 66 * 2.65 + 16 = 191
+  assert.equal(model.computeWorkspaceCardWidth(5120, 1440, 66, 16, 168, 220), 191);
+  // Large stage height hits max clamp
+  assert.equal(model.computeWorkspaceCardWidth(5120, 1440, 100, 16, 168, 220), 220);
+});
+
+test('buildMiniDesktopWindows maps coordinates, sorts bottom-to-top, excludes minimized, clamps bounds, and caps live captures', () => {
+  const stageW = 200;
+  const stageH = 60;
+  const ultrawideMonitor = { x: 0, y: 0, width: 5120, height: 1440 };
+
+  const sideBySide = [
+    { address: '0x2', x: 2560, y: 0, width: 2560, height: 1440, activated: true, focusHistoryID: 0, minimized: false },
+    { address: '0x1', x: 0, y: 0, width: 2560, height: 1440, activated: false, focusHistoryID: 1, minimized: false },
+    { address: '0x3', x: 0, y: 0, width: 1000, height: 800, activated: false, focusHistoryID: 2, minimized: true }
+  ];
+
+  const mapped = model.buildMiniDesktopWindows(sideBySide, ultrawideMonitor, stageW, stageH, 8);
+  assert.equal(mapped.length, 2); // minimized excluded
+  // Bottom-to-top: unfocused (0x1) first, activated (0x2) last (topmost)
+  assert.equal(mapped[0].win.address, '0x1');
+  assert.equal(mapped[0].x, 0);
+  assert.equal(mapped[0].width, 100);
+  assert.equal(mapped[0].height, 60);
+  assert.equal(mapped[1].win.address, '0x2');
+  assert.equal(mapped[1].x, 100);
+  assert.equal(mapped[1].width, 100);
+  assert.equal(mapped[1].activated, true);
+
+  // Secondary monitor offset & out-of-bounds clamping
+  const offsetMonitor = { x: 1920, y: 0, width: 1920, height: 1080 };
+  const clamped = model.buildMiniDesktopWindows(
+    [
+      { address: '0xa', x: 1800, y: -50, width: 2400, height: 1500, activated: false, focusHistoryID: 5 },
+      { address: '0xb', x: 0, y: 0, width: 0, height: 0, activated: false, focusHistoryID: 3 },
+      { address: '0xc', x: 2880, y: 540, width: 960, height: 540, activated: false, focusHistoryID: 1 }
+    ],
+    offsetMonitor,
+    200,
+    100,
+    2
+  );
+  assert.deepEqual(clamped.map(item => item.win.address), ['0xa', '0xb', '0xc']);
+  assert.deepEqual(clamped.map(item => item.useLiveCapture), [false, true, true]);
+  assert.ok(clamped[0].x >= 0 && clamped[0].y >= 0 && clamped[0].x + clamped[0].width <= 200 && clamped[0].y + clamped[0].height <= 100);
+  assert.deepEqual({ x: clamped[2].x, y: clamped[2].y, width: clamped[2].width, height: clamped[2].height }, { x: 100, y: 50, width: 100, height: 50 });
+});
