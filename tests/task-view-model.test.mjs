@@ -306,3 +306,85 @@ test('moveSpatialSelection navigates left/right and nearest column across uneven
   assert.equal(model.moveSpatialSelection(cards, 4, 'up'), 1);
   assert.equal(model.moveSpatialSelection(cards, 4, 'down'), 4);
 });
+
+test('formatWorkspaceTitle handles default, custom, guest, and sanitized names', () => {
+  assert.equal(model.formatWorkspaceTitle(2, '', false), 'Workspace 2');
+  assert.equal(model.formatWorkspaceTitle(2, '', true), 'Workspace 2 (ext)');
+  assert.equal(model.formatWorkspaceTitle(2, 'Code', false), '2 \u00b7 Code');
+  assert.equal(model.formatWorkspaceTitle(3, '  Dev\tEnv \n ', true), '3 \u00b7 Dev Env (ext)');
+  const longName = model.formatWorkspaceTitle(1, 'WorkspaceNameExceedingTwentyFourChars', false);
+  assert.ok(longName.startsWith('1 \u00b7 '));
+  assert.ok(longName.length <= 28);
+});
+
+test('computeWorkspaceReorderPlan generates atomic cyclic permutations and preserves gaps and blocks', () => {
+  // Drag index 0 -> index 2 across [1, 2, 3, 4]: moved = [2, 3, 1, 4], slots = [1, 2, 3, 4]
+  // So old 2->1, 3->2, 1->3, 4->4
+  const forward = model.computeWorkspaceReorderPlan([1, 2, 3, 4], 0, 2);
+  assert.equal(forward.changed, true);
+  assert.deepEqual(forward.newOrder, [1, 2, 3, 4]);
+  assert.deepEqual(forward.mapping, { 1: 3, 2: 1, 3: 2, 4: 4 });
+  assert.deepEqual(forward.pairs.sort(), ['1:3', '2:1', '3:2']);
+
+  // Drag index 3 -> index 1 across [1, 2, 3, 4]: moved = [1, 4, 2, 3]
+  const backward = model.computeWorkspaceReorderPlan([1, 2, 3, 4], 3, 1);
+  assert.equal(backward.changed, true);
+  assert.deepEqual(backward.mapping, { 1: 1, 2: 3, 3: 4, 4: 2 });
+
+  // Gapped IDs reuse existing IDs [1, 2, 5] cleanly
+  const gapped = model.computeWorkspaceReorderPlan([1, 2, 5], 0, 2);
+  assert.deepEqual(gapped.mapping, { 1: 5, 2: 1, 5: 2 });
+
+  // Secondary monitor block [11, 12, 13]
+  const block1 = model.computeWorkspaceReorderPlan([11, 12, 13], 1, 0);
+  assert.deepEqual(block1.mapping, { 11: 12, 12: 11, 13: 13 });
+
+  // No-op when fromIndex === toIndex
+  const noop = model.computeWorkspaceReorderPlan([1, 2, 3], 1, 1);
+  assert.equal(noop.changed, false);
+  assert.deepEqual(noop.pairs, []);
+});
+
+test('hitTestWorkspaceReorderIndex picks target slot and insertion indicator coordinate', () => {
+  const rects = [
+    { index: 0, id: 1, x: 100, width: 160 },
+    { index: 1, id: 2, x: 272, width: 160 },
+    { index: 2, id: 3, x: 444, width: 160 }
+  ];
+
+  // Dragging card 0 to right edge of card 2
+  const toEnd = model.hitTestWorkspaceReorderIndex(620, rects, 0);
+  assert.equal(toEnd.targetIndex, 2);
+  assert.equal(toEnd.indicatorX, 608);
+
+  // Dragging card 2 left onto card 0
+  const toStart = model.hitTestWorkspaceReorderIndex(120, rects, 2);
+  assert.equal(toStart.targetIndex, 0);
+  assert.equal(toStart.indicatorX, 96);
+
+  // Dragging onto self keeps midpoint
+  const same = model.hitTestWorkspaceReorderIndex(350, rects, 1);
+  assert.equal(same.targetIndex, 1);
+});
+
+test('remapWorkspaceNames shifts keys atomically without clobbering cycles or other blocks', () => {
+  const initial = { '1': 'Code', '2': 'Chat', '11': 'Logs' };
+  const remapped = model.remapWorkspaceNames(initial, { 1: 2, 2: 1 });
+  assert.deepEqual(remapped, { '1': 'Chat', '2': 'Code', '11': 'Logs' });
+});
+
+test('safeSnapshotFilename and pruneSnapshotCache enforce address safety and LRU eviction', () => {
+  assert.equal(model.safeSnapshotFilename('0xAbCd123'), '0xabcd123.jpg');
+  assert.equal(model.safeSnapshotFilename('../../etc/passwd'), '');
+  assert.equal(model.safeSnapshotFilename('not-hex'), '');
+
+  const meta = {
+    '0xdead': { filename: '0xdead.jpg', capturedAt: 500, rev: 1 },
+    '0x1': { filename: '0x1.jpg', capturedAt: 100, rev: 1 },
+    '0x2': { filename: '0x2.jpg', capturedAt: 200, rev: 1 },
+    '0x3': { filename: '0x3.jpg', capturedAt: 300, rev: 1 }
+  };
+  const pruned = model.pruneSnapshotCache(meta, ['0x1', '0x2', '0x3'], 2);
+  assert.deepEqual(Object.keys(pruned.kept).sort(), ['0x2', '0x3']);
+  assert.deepEqual(pruned.removed.sort(), ['0x1.jpg', '0xdead.jpg']);
+});

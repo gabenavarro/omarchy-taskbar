@@ -40,6 +40,7 @@ BarWidget {
   property var pinnedKeys: defaultPinnedIds.slice()
   property string configAccentMode: ""
   property string configCustomAccentColor: ""
+  property var configWorkspaceNames: ({})
   property var launches: ({})
   readonly property int launchTimeoutMs: 10000
 
@@ -78,6 +79,7 @@ BarWidget {
       root.pinnedKeys = root.defaultPinnedIds.slice()
       root.configAccentMode = ""
       root.configCustomAccentColor = ""
+      root.configWorkspaceNames = ({})
       return
     }
     try {
@@ -92,6 +94,7 @@ BarWidget {
         root.configCustomAccentColor = TaskbarModel.isValidHexColor(parsed.customAccentColor)
           ? String(parsed.customAccentColor).trim()
           : ""
+        root.configWorkspaceNames = TaskbarModel.normalizeWorkspaceNames(parsed.workspaceNames)
         return
       }
     } catch (e) {
@@ -100,6 +103,7 @@ BarWidget {
     root.pinnedKeys = root.defaultPinnedIds.slice()
     root.configAccentMode = ""
     root.configCustomAccentColor = ""
+    root.configWorkspaceNames = ({})
   }
 
   function saveConfig(nextPins, nextAccentMode, nextCustomHex) {
@@ -109,10 +113,7 @@ BarWidget {
     root.pinnedKeys = normalized
     root.configAccentMode = mode
     root.configCustomAccentColor = customHex
-    var payload = { pinned: normalized }
-    if (mode) payload.accentMode = TaskbarModel.normalizeAccentMode(mode)
-    if (TaskbarModel.isValidHexColor(customHex)) payload.customAccentColor = customHex
-    configFile.setText(JSON.stringify(payload, null, 2) + "\n")
+    configFile.setText(TaskbarModel.serializeTaskbarConfig(normalized, mode, customHex, root.configWorkspaceNames))
   }
 
   function savePins(nextPins) {
