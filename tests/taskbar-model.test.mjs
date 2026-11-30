@@ -120,3 +120,42 @@ test("pinApp, unpinApp, and movePin keep order valid and deduplicated", () => {
   pins = TaskbarModel.unpinApp(pins, "chromium");
   assert.deepEqual(pins, ["firefox", "omacalc", "com.mitchellh.ghostty"]);
 });
+
+test("normalizeAccentMode and isValidHexColor validate inputs", () => {
+  assert.equal(TaskbarModel.normalizeAccentMode("wallpaper"), "wallpaper");
+  assert.equal(TaskbarModel.normalizeAccentMode("THEME"), "theme");
+  assert.equal(TaskbarModel.normalizeAccentMode("neutral"), "neutral");
+  assert.equal(TaskbarModel.normalizeAccentMode("custom"), "custom");
+  assert.equal(TaskbarModel.normalizeAccentMode("unknown"), "wallpaper");
+
+  assert.equal(TaskbarModel.isValidHexColor("#E3566F"), true);
+  assert.equal(TaskbarModel.isValidHexColor("#123"), false);
+  assert.equal(TaskbarModel.isValidHexColor("not-hex"), false);
+});
+
+test("pickWallpaperAccent picks vibrant wallpaper color and handles edge cases", () => {
+  const magickSample = `# ImageMagick pixel enumeration: 8,1,0,255,srgb
+0,0: (34,14,34)  #220E22  srgb(13%,5%,13%)
+1,0: (88,31,71)  #581F47  srgb(34%,12%,28%)
+2,0: (227,86,111)  #E3566F  srgb(88%,33%,43%)
+3,0: (225,208,139)  #E1D08B  srgb(88%,81%,54%)`;
+
+  const accent = TaskbarModel.pickWallpaperAccent(magickSample, "#7aa2f7");
+  assert.equal(TaskbarModel.isValidHexColor(accent), true);
+  // Should select the saturated rose/coral tone rather than near-black #220E22.
+  const rgb = TaskbarModel.parseHexColor(accent);
+  const hsl = TaskbarModel.rgbToHsl(rgb.r, rgb.g, rgb.b);
+  assert.ok(hsl.s >= 0.5);
+  assert.ok(hsl.l >= 0.48 && hsl.l <= 0.72);
+
+  // Dark-only palette should still clamp lightness into legible range.
+  const darkPalette = "0,0: (10,12,18) #0A0C12 srgb(4%,5%,7%)";
+  const clampedDark = TaskbarModel.pickWallpaperAccent(darkPalette, "#7aa2f7");
+  const darkRgb = TaskbarModel.parseHexColor(clampedDark);
+  const darkHsl = TaskbarModel.rgbToHsl(darkRgb.r, darkRgb.g, darkRgb.b);
+  assert.ok(darkHsl.l >= 0.47);
+
+  // Empty output falls back cleanly.
+  assert.equal(TaskbarModel.pickWallpaperAccent("", "#112233"), "#112233");
+});
+

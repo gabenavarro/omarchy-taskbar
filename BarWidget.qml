@@ -19,6 +19,7 @@ BarWidget {
   readonly property int hoverDelayMs: Math.max(60, Number(setting("hoverDelayMs", 240)) || 240)
   readonly property bool showHoverPreviews: setting("showHoverPreviews", true) !== false
   readonly property bool isolateWorkspaces: setting("isolateWorkspaces", true) !== false
+  readonly property bool enableAeroPeek: setting("enableAeroPeek", true) !== false
 
   readonly property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/taskbar.json"
   readonly property var defaultPinnedIds: [
@@ -32,31 +33,91 @@ BarWidget {
   ]
 
   property var pinnedKeys: defaultPinnedIds.slice()
+  property string configAccentMode: ""
+  property string configCustomAccentColor: ""
   property var launches: ({})
   readonly property int launchTimeoutMs: 10000
+
+  readonly property string effectiveAccentMode: {
+    var overrideMode = String(setting("accentMode", "") || "").trim()
+    if (overrideMode !== "") return TaskbarModel.normalizeAccentMode(overrideMode)
+    if (configAccentMode !== "") return TaskbarModel.normalizeAccentMode(configAccentMode)
+    return "wallpaper"
+  }
+
+  readonly property string effectiveCustomColorHex: {
+    var overrideHex = String(setting("customAccentColor", "") || "").trim()
+    if (TaskbarModel.isValidHexColor(overrideHex)) return overrideHex
+    return TaskbarModel.isValidHexColor(configCustomAccentColor) ? configCustomAccentColor : ""
+  }
+
+  WallpaperAccent {
+    id: wallpaperAccent
+    fallbackColor: Commons.Color.accent
+  }
+
+  readonly property color effectiveAccentColor: {
+    if (effectiveAccentMode === "neutral") return Commons.Color.foreground
+    if (effectiveAccentMode === "theme") return Commons.Color.accent
+    if (effectiveAccentMode === "custom") {
+      return TaskbarModel.isValidHexColor(effectiveCustomColorHex)
+        ? Qt.color(effectiveCustomColorHex)
+        : wallpaperAccent.extractedColor
+    }
+    return wallpaperAccent.extractedColor
+  }
 
   function loadConfig(rawText) {
     var text = String(rawText || "").trim()
     if (!text) {
       root.pinnedKeys = root.defaultPinnedIds.slice()
+      root.configAccentMode = ""
+      root.configCustomAccentColor = ""
       return
     }
     try {
       var parsed = JSON.parse(text)
-      if (parsed && Array.isArray(parsed.pinned)) {
-        root.pinnedKeys = TaskbarModel.normalizePinnedIds(parsed.pinned)
+      if (parsed && typeof parsed === "object") {
+        root.pinnedKeys = Array.isArray(parsed.pinned)
+          ? TaskbarModel.normalizePinnedIds(parsed.pinned)
+          : root.defaultPinnedIds.slice()
+        root.configAccentMode = parsed.accentMode
+          ? TaskbarModel.normalizeAccentMode(parsed.accentMode)
+          : ""
+        root.configCustomAccentColor = TaskbarModel.isValidHexColor(parsed.customAccentColor)
+          ? String(parsed.customAccentColor).trim()
+          : ""
         return
       }
     } catch (e) {
       console.warn("gabenavarro.taskbar: invalid taskbar.json, using defaults:", e)
     }
     root.pinnedKeys = root.defaultPinnedIds.slice()
+    root.configAccentMode = ""
+    root.configCustomAccentColor = ""
+  }
+
+  function saveConfig(nextPins, nextAccentMode, nextCustomHex) {
+    var normalized = TaskbarModel.normalizePinnedIds(nextPins)
+    var mode = nextAccentMode !== undefined ? nextAccentMode : root.configAccentMode
+    var customHex = nextCustomHex !== undefined ? nextCustomHex : root.configCustomAccentColor
+    root.pinnedKeys = normalized
+    root.configAccentMode = mode
+    root.configCustomAccentColor = customHex
+    var payload = { pinned: normalized }
+    if (mode) payload.accentMode = TaskbarModel.normalizeAccentMode(mode)
+    if (TaskbarModel.isValidHexColor(customHex)) payload.customAccentColor = customHex
+    configFile.setText(JSON.stringify(payload, null, 2) + "\n")
   }
 
   function savePins(nextPins) {
-    var normalized = TaskbarModel.normalizePinnedIds(nextPins)
-    root.pinnedKeys = normalized
-    configFile.setText(JSON.stringify({ pinned: normalized }, null, 2) + "\n")
+    saveConfig(nextPins, undefined, undefined)
+  }
+
+  function setAccentMode(mode) {
+    var normalized = TaskbarModel.normalizeAccentMode(mode)
+    if (normalized === "wallpaper") wallpaperAccent.refresh(true)
+    saveConfig(root.pinnedKeys, normalized, undefined)
   }
 
   FileView {
@@ -158,13 +219,15 @@ BarWidget {
     backend.launchEntry(entry)
   }
 
-  function activateItem(item) {
+  function activateItem(item, anchorSlot) {
     if (!item) return
     if (item.windows.length === 0) {
+      closeHoverPreview(false)
       launchApp(item.key)
       return
     }
     if (item.windows.length === 1) {
+      closeHoverPreview(false)
       var onlyWin = item.windows[0]
       if (onlyWin.activated && !onlyWin.minimized) {
         // On floating workspaces, clicking the focused icon minimizes it;
@@ -177,14 +240,28 @@ BarWidget {
       backend.focusWindow(onlyWin, backend.activeWorkspaceId)
       return
     }
-    var nextIdx = TaskbarModel.pickNextWindow(item.windows)
-    if (nextIdx >= 0) backend.focusWindow(item.windows[nextIdx], backend.activeWorkspaceId)
+    // Multiple windows on this workspace: toggle the live preview dropdown so
+    // the user can inspect, Aero-Peek, and pick the exact window.
+    if (hoverShown && hoverPinnedByClick && hoverKey === item.key) {
+      closeHoverPreview(false)
+      return
+    }
+    closeContextMenu()
+    if (root.bar && anchorSlot) root.bar.hideTooltip(anchorSlot)
+    hoverOpenTimer.stop()
+    hoverCloseTimer.stop()
+    wallpaperAccent.refresh(false)
+    hoverKey = item.key
+    hoverAnchor = anchorSlot || hoverAnchor
+    hoverPinnedByClick = true
+    hoverShown = true
   }
 
   // Hover preview & context menu state
   property string hoverKey: ""
   property Item hoverAnchor: null
   property bool hoverShown: false
+  property bool hoverPinnedByClick: false
 
   property string menuKey: ""
   property Item menuAnchor: null
@@ -195,7 +272,7 @@ BarWidget {
 
   onHoverItemChanged: {
     if (hoverShown && (!hoverItem || hoverItem.windows.length === 0)) {
-      closeHoverPreview()
+      closeHoverPreview(false)
     }
   }
 
@@ -203,12 +280,14 @@ BarWidget {
     if (menuShown && !menuItem) closeContextMenu()
   }
 
-  function closeHoverPreview() {
+  function closeHoverPreview(commitPeek) {
     hoverOpenTimer.stop()
     hoverCloseTimer.stop()
+    hoverPinnedByClick = false
     hoverShown = false
     hoverKey = ""
     hoverAnchor = null
+    backend.endPeek(commitPeek === true)
   }
 
   function closeContextMenu() {
@@ -218,7 +297,7 @@ BarWidget {
   }
 
   function scheduleHoverPreview(key, anchor) {
-    if (!root.showHoverPreviews || root.menuShown) return
+    if (!root.showHoverPreviews || root.menuShown || root.hoverPinnedByClick) return
     var item = itemForKey(key)
     if (!item || item.windows.length === 0) {
       hoverOpenTimer.stop()
@@ -226,6 +305,7 @@ BarWidget {
       return
     }
     hoverCloseTimer.stop()
+    wallpaperAccent.refresh(false)
     hoverKey = key
     hoverAnchor = anchor
     if (hoverShown) {
@@ -237,6 +317,7 @@ BarWidget {
   }
 
   function scheduleHoverClose() {
+    if (root.hoverPinnedByClick) return
     hoverOpenTimer.stop()
     if (hoverShown) hoverCloseTimer.restart()
     else {
@@ -246,12 +327,13 @@ BarWidget {
   }
 
   function openContextMenu(key, anchor) {
-    closeHoverPreview()
+    closeHoverPreview(false)
     if (root.bar) root.bar.hideTooltip(anchor)
     if (menuShown && menuKey === key) {
       closeContextMenu()
       return
     }
+    wallpaperAccent.refresh(false)
     menuKey = key
     menuAnchor = anchor
     menuShown = true
@@ -262,7 +344,7 @@ BarWidget {
     interval: root.hoverDelayMs
     repeat: false
     onTriggered: {
-      if (!root.menuShown && root.hoverItem && root.hoverItem.windows.length > 0 && root.hoverAnchor) {
+      if (!root.menuShown && !root.hoverPinnedByClick && root.hoverItem && root.hoverItem.windows.length > 0 && root.hoverAnchor) {
         if (root.bar) root.bar.hideTooltip(root.hoverAnchor)
         root.hoverShown = true
       }
@@ -274,13 +356,13 @@ BarWidget {
     interval: 160
     repeat: false
     onTriggered: {
-      if (!hoverPreview.hovered) root.closeHoverPreview()
+      if (!root.hoverPinnedByClick && !hoverPreview.hovered) root.closeHoverPreview(false)
     }
   }
 
   QtObject {
     id: hoverOwner
-    function close() { root.closeHoverPreview() }
+    function close() { root.closeHoverPreview(false) }
   }
 
   QtObject {
@@ -296,18 +378,36 @@ BarWidget {
     targetAnchor: root.hoverAnchor
     item: root.hoverItem
     backend: backend
+    accentColor: root.effectiveAccentColor
+    pinnedByClick: root.hoverPinnedByClick
     shown: root.hoverShown && !root.menuShown
     onHoveredChanged: {
+      if (root.hoverPinnedByClick) return
       if (hovered) hoverCloseTimer.stop()
       else if (root.hoverShown) hoverCloseTimer.restart()
     }
+    onWindowPeekChanged: function(win) {
+      if (!root.enableAeroPeek) return
+      if (win) backend.startPeek(win)
+      else backend.endPeek(false)
+    }
     onWindowSelected: function(win) {
-      root.closeHoverPreview()
+      root.closeHoverPreview(true)
       backend.focusWindow(win, backend.activeWorkspaceId)
     }
     onWindowCloseRequested: function(win) {
+      backend.endPeek(false)
       backend.closeWindow(win)
     }
+    onDismissed: root.closeHoverPreview(false)
+  }
+
+  PeekOverlay {
+    targetScreen: root.windowScreen
+    monitor: backend.monitor
+    peekWindow: root.enableAeroPeek ? backend.peekWindow : null
+    accentColor: root.effectiveAccentColor
+    activeWorkspaceId: backend.activeWorkspaceId
   }
 
   ContextMenu {
@@ -324,8 +424,14 @@ BarWidget {
       && root.pinnedKeys.indexOf(root.menuItem.key) < root.pinnedKeys.length - 1
     workspaceSlots: backend.workspaceSlots
     activeWorkspaceId: backend.activeWorkspaceId
+    accentColor: root.effectiveAccentColor
+    accentMode: root.effectiveAccentMode
     shown: root.menuShown
     onDismissed: root.closeContextMenu()
+    onAccentModeSelected: function(mode) {
+      root.setAccentMode(mode)
+      root.closeContextMenu()
+    }
     onNewWindowRequested: {
       var key = root.menuItem ? root.menuItem.key : ""
       root.closeContextMenu()
@@ -465,7 +571,7 @@ BarWidget {
       if (root.bar) root.bar.hideTooltip(slot)
       if (button === Qt.LeftButton) {
         root.closeContextMenu()
-        root.activateItem(slot.item)
+        root.activateItem(slot.item, slot)
       }
     }
 
@@ -494,8 +600,8 @@ BarWidget {
       anchors.margins: Style.space(2)
       radius: Math.max(2, Style.cornerRadius)
       color: slot.isFocused
-        ? Style.selectedFill
-        : (slot.slotHovered ? Style.hoverFill : "transparent")
+        ? Util.alpha(root.effectiveAccentColor, 0.16)
+        : (slot.slotHovered ? Util.alpha(root.effectiveAccentColor, 0.10) : "transparent")
       Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
     }
 
@@ -558,7 +664,7 @@ BarWidget {
         radius: 1
         color: slot.isUrgent
           ? Commons.Color.urgent
-          : (slot.isFocused ? Commons.Color.accent : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.7))
+          : (slot.isFocused ? root.effectiveAccentColor : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.7))
       }
 
       // Multi-window split underline
@@ -571,13 +677,13 @@ BarWidget {
           width: Math.max(4, Math.round((parent.parent.width - 2) * 0.65))
           height: 2
           radius: 1
-          color: slot.isUrgent ? Commons.Color.urgent : (slot.isFocused ? Commons.Color.accent : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.8))
+          color: slot.isUrgent ? Commons.Color.urgent : (slot.isFocused ? root.effectiveAccentColor : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.8))
         }
         Rectangle {
           width: Math.max(3, Math.round((parent.parent.width - 2) * 0.35))
           height: 2
           radius: 1
-          color: Util.alpha(slot.isFocused ? Commons.Color.accent : (root.bar ? root.bar.barForeground : Commons.Color.foreground), 0.55)
+          color: Util.alpha(slot.isFocused ? root.effectiveAccentColor : (root.bar ? root.bar.barForeground : Commons.Color.foreground), 0.55)
         }
       }
 
@@ -590,13 +696,13 @@ BarWidget {
           width: 2
           height: Math.max(4, Math.round((parent.parent.height - 2) * 0.65))
           radius: 1
-          color: slot.isUrgent ? Commons.Color.urgent : (slot.isFocused ? Commons.Color.accent : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.8))
+          color: slot.isUrgent ? Commons.Color.urgent : (slot.isFocused ? root.effectiveAccentColor : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.8))
         }
         Rectangle {
           width: 2
           height: Math.max(3, Math.round((parent.parent.height - 2) * 0.35))
           radius: 1
-          color: Util.alpha(slot.isFocused ? Commons.Color.accent : (root.bar ? root.bar.barForeground : Commons.Color.foreground), 0.55)
+          color: Util.alpha(slot.isFocused ? root.effectiveAccentColor : (root.bar ? root.bar.barForeground : Commons.Color.foreground), 0.55)
         }
       }
 
@@ -638,7 +744,7 @@ BarWidget {
         if (mouse.button === Qt.RightButton) {
           root.openContextMenu(slot.key, slot)
         } else if (mouse.button === Qt.MiddleButton) {
-          root.closeHoverPreview()
+          root.closeHoverPreview(false)
           root.closeContextMenu()
           root.launchApp(slot.key)
         }

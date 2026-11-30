@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "gabenavarro.taskbar",
   "name": "Taskbar",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Gabriel Navarro",
   "license": "MIT",
   "description": "Windows 10-inspired slim unified taskbar with virtual desktop isolation and zero-copy live GPU hover previews.",
@@ -22,7 +22,10 @@
       "iconSize": 19,
       "hoverDelayMs": 240,
       "showHoverPreviews": true,
-      "isolateWorkspaces": true
+      "isolateWorkspaces": true,
+      "accentMode": "wallpaper",
+      "customAccentColor": "",
+      "enableAeroPeek": true
     },
     "schema": [
       {
@@ -62,6 +65,28 @@
         "type": "boolean",
         "label": "Isolate apps to active workspace",
         "defaultValue": true
+      },
+      {
+        "key": "accentMode",
+        "type": "enum",
+        "label": "Accent color source",
+        "options": ["wallpaper", "theme", "neutral", "custom"],
+        "defaultValue": "wallpaper",
+        "description": "Where taskbar and preview popup accent colors come from."
+      },
+      {
+        "key": "customAccentColor",
+        "type": "string",
+        "label": "Custom accent hex color",
+        "defaultValue": "",
+        "description": "Hex color (#RRGGBB) used when accentMode is set to custom."
+      },
+      {
+        "key": "enableAeroPeek",
+        "type": "boolean",
+        "label": "Aero Peek window highlight",
+        "defaultValue": true,
+        "description": "Highlight hovered preview windows in the workspace while dimming others."
       }
     ]
   }

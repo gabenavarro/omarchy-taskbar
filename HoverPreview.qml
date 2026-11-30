@@ -13,6 +13,11 @@ PopupCard {
   property var backend: null
   property Item targetAnchor: null
   property bool shown: false
+  property bool pinnedByClick: false
+  property color accentColor: Commons.Color.accent
+
+  property var hoveredTileWin: null
+  property bool peekingActive: false
 
   readonly property var windows: item && Array.isArray(item.windows) ? item.windows : []
   readonly property bool hovered: card.containsMouse
@@ -22,15 +27,49 @@ PopupCard {
 
   signal windowSelected(var win)
   signal windowCloseRequested(var win)
+  signal windowPeekChanged(var win)
+  signal dismissed()
 
   anchorItem: targetAnchor || fallbackAnchor
-  triggerMode: "hover"
+  triggerMode: pinnedByClick ? "click" : "hover"
+  borderColor: accentColor
   open: shown && windows.length > 0
   padding: Style.spacing.sm
 
   readonly property real desiredWidth: windows.length * previewCardWidth + Math.max(0, windows.length - 1) * previewGap + padding * 2
   contentWidth: fittedContentWidth(desiredWidth)
   contentHeight: fittedContentHeight(previewCardHeight)
+
+  function enterTile(win) {
+    if (!card.open || !win) return
+    peekExitTimer.stop()
+    hoveredTileWin = win
+    if (peekingActive) {
+      peekDelayTimer.stop()
+      windowPeekChanged(win)
+    } else {
+      peekDelayTimer.restart()
+    }
+  }
+
+  function leaveTile(win) {
+    if (hoveredTileWin && win && hoveredTileWin.address === win.address) {
+      hoveredTileWin = null
+      peekDelayTimer.stop()
+      peekExitTimer.restart()
+    }
+  }
+
+  onOpenChanged: {
+    if (!open) {
+      peekDelayTimer.stop()
+      peekExitTimer.stop()
+      hoveredTileWin = null
+      peekingActive = false
+      windowPeekChanged(null)
+      if (shown) dismissed()
+    }
+  }
 
   Flickable {
     id: previewFlick
@@ -40,6 +79,30 @@ PopupCard {
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     interactive: contentWidth > width
+
+    Timer {
+      id: peekDelayTimer
+      interval: 80
+      repeat: false
+      onTriggered: {
+        if (card.open && card.hoveredTileWin) {
+          card.peekingActive = true
+          card.windowPeekChanged(card.hoveredTileWin)
+        }
+      }
+    }
+
+    Timer {
+      id: peekExitTimer
+      interval: 50
+      repeat: false
+      onTriggered: {
+        if (!card.hoveredTileWin) {
+          card.peekingActive = false
+          card.windowPeekChanged(null)
+        }
+      }
+    }
 
     Row {
       id: previewRow
@@ -56,14 +119,21 @@ PopupCard {
           readonly property bool isMinimized: !!win && win.minimized === true
           readonly property bool tileHovered: tileMouse.containsMouse || closeMouse.containsMouse
 
+          onTileHoveredChanged: {
+            if (tileHovered) card.enterTile(tile.win)
+            else card.leaveTile(tile.win)
+          }
+
           width: card.previewCardWidth
           height: card.previewCardHeight
           radius: Style.cornerRadius
-          color: tileHovered ? Style.hoverFill : (isFocused ? Style.selectedFill : Style.normalFill)
-          border.width: isFocused || tileHovered ? Math.max(1, Style.normalBorderWidth) : 1
-          border.color: isFocused
-            ? Commons.Color.accent
-            : (tileHovered ? Style.hoverBorderColor : Util.alpha(Commons.Color.popups.border, 0.25))
+          color: tileHovered
+            ? Util.alpha(card.accentColor, 0.16)
+            : (isFocused ? Util.alpha(card.accentColor, 0.08) : Style.normalFill)
+          border.width: tileHovered ? Math.max(2, Style.normalBorderWidth) : (isFocused ? Math.max(1, Style.normalBorderWidth) : 1)
+          border.color: tileHovered
+            ? card.accentColor
+            : (isFocused ? Util.alpha(card.accentColor, 0.72) : Util.alpha(Commons.Color.popups.text, 0.18))
 
           Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
 
@@ -75,6 +145,10 @@ PopupCard {
             cursorShape: Qt.PointingHandCursor
             onClicked: function(mouse) {
               if (!tile.win) return
+              peekDelayTimer.stop()
+              peekExitTimer.stop()
+              card.hoveredTileWin = null
+              card.peekingActive = false
               if (mouse.button === Qt.MiddleButton) card.windowCloseRequested(tile.win)
               else card.windowSelected(tile.win)
             }
