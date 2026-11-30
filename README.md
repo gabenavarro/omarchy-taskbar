@@ -8,11 +8,14 @@ A Windows 10-inspired unified slim taskbar and Task View for [Omarchy](https://o
 - **Virtual Desktop Isolation**: Shows pinned apps and running/minimized windows belonging to the active workspace.
 - **Windows 10 Click Semantics**:
   - **Left-click** an idle pinned app: launches a new instance on the current workspace.
-  - **Left-click** an unfocused or minimized app: focuses and raises it (restoring cleanly from `special:minimized`).
+  - **Left-click** a single unfocused or minimized app: focuses and raises it (restoring cleanly from `special:minimized`).
   - **Left-click** a single focused window: minimizes on floating workspaces; preserves layout on tiled workspaces.
-  - **Left-click** an app with multiple windows on the current workspace: cycles through its windows.
+  - **Left-click** an app with multiple windows on the current workspace: toggles the live preview dropdown so you can inspect and pick the exact window.
   - **Middle-click**: launches a new instance on the current workspace.
-  - **Right-click**: opens a themed context menu (*New window*, *Pin/Unpin*, *Move pin left/right*, *Minimize/Restore*, *Move to workspace*, *Other workspaces*, *Close / Close all*).
+  - **Right-click**: opens a themed context menu (*New window*, *Pin/Unpin*, *Move pin left/right*, *Minimize/Restore*, *Move to workspace*, *Other workspaces*, *Preview accent* mode, *Close / Close all*).
+- **Wallpaper-Matched Accent & Aero Peek**:
+  - Dynamically extracts the dominant vibrant accent color from your active wallpaper (`accentMode: "wallpaper"`, default), with `theme`, `neutral`, and `custom` (`customAccentColor`) options.
+  - Hovering any window card in the preview dropdown activates **Aero Peek**: dims other windows on the workspace, raises hidden floating windows to the top, and draws a click-through accent spotlight frame around the hovered window.
 - **Zero-Copy Live GPU Hover Previews**: Uses Wayland DMA-BUF (`ScreencopyView`) to display live window thumbnails on hover with inline close buttons.
 
 ## Installation (Omarchy)
@@ -56,6 +59,9 @@ Per-widget options in `~/.config/omarchy/shell.json`:
 | `hoverDelayMs` | `240` | Hover delay in ms before live thumbnail preview opens |
 | `showHoverPreviews` | `true` | Enable/disable live GPU hover preview popups |
 | `isolateWorkspaces` | `true` | Show only active-workspace windows alongside pinned apps |
+| `accentMode` | `"wallpaper"` | Accent source: `"wallpaper"`, `"theme"`, `"neutral"`, or `"custom"` |
+| `customAccentColor` | `""` | `#RRGGBB` hex color used when `accentMode` is `"custom"` |
+| `enableAeroPeek` | `true` | Highlight hovered preview window in workspace while dimming others |
 
 ## Development & Tests
 

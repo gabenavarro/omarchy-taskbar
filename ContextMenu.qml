@@ -15,6 +15,8 @@ PopupCard {
   property bool canMoveRight: false
   property var workspaceSlots: []
   property int activeWorkspaceId: -1
+  property color accentColor: Commons.Color.accent
+  property string accentMode: "wallpaper"
   property Item targetAnchor: null
   property bool shown: false
 
@@ -29,11 +31,13 @@ PopupCard {
   signal minimizeOrRestoreRequested()
   signal moveToWorkspaceRequested(int workspaceId)
   signal focusOtherWindowRequested(var win)
+  signal accentModeSelected(string mode)
   signal closeAllRequested()
   signal dismissed()
 
   anchorItem: targetAnchor || fallbackAnchor
   triggerMode: "click"
+  borderColor: accentColor
   open: shown && !!item
   padding: Style.spacing.sm
   contentWidth: fittedContentWidth(Math.max(Style.space(190), menuColumn.implicitWidth + padding * 2), Style.space(300))
@@ -142,7 +146,7 @@ PopupCard {
               ? Style.selectedFill
               : (wsBtnMouse.containsMouse ? Style.hoverFill : Style.normalFill)
             border.width: 1
-            border.color: isCurrent ? Commons.Color.accent : Util.alpha(Commons.Color.popups.text, 0.18)
+            border.color: isCurrent ? menu.accentColor : Util.alpha(Commons.Color.popups.text, 0.18)
             opacity: isCurrent ? 0.55 : 1
 
             Text {
@@ -211,6 +215,75 @@ PopupCard {
       destructive: true
       text: menu.currentWindows.length > 1 ? "Close all (" + menu.currentWindows.length + ")" : "Close window"
       onTriggered: menu.closeAllRequested()
+    }
+
+    Rectangle {
+      width: parent.width - Style.spacing.sm * 2
+      anchors.horizontalCenter: parent.horizontalCenter
+      height: 1
+      color: Util.alpha(Commons.Color.popups.text, 0.14)
+    }
+
+    Column {
+      width: parent.width
+      spacing: Style.spacing.xxs
+
+      Text {
+        leftPadding: Style.spacing.controlPaddingX
+        topPadding: Style.spacing.xxs
+        textFormat: Text.PlainText
+        text: "Preview accent"
+        color: Util.alpha(Commons.Color.popups.text, 0.6)
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
+
+      Flow {
+        width: parent.width - Style.spacing.controlPaddingX * 2
+        anchors.horizontalCenter: parent.horizontalCenter
+        spacing: Style.spacing.xs
+
+        Repeater {
+          model: [
+            { id: "wallpaper", label: "Wall" },
+            { id: "theme", label: "Theme" },
+            { id: "neutral", label: "Muted" },
+            { id: "custom", label: "Custom" }
+          ]
+
+          delegate: Rectangle {
+            required property var modelData
+            readonly property bool selected: menu.accentMode === modelData.id
+
+            width: Math.max(Style.space(42), modeText.implicitWidth + Style.spacing.sm * 2)
+            height: Style.space(22)
+            radius: Math.max(2, Style.cornerRadius)
+            color: selected
+              ? Util.alpha(menu.accentColor, 0.18)
+              : (modeMouse.containsMouse ? Style.hoverFill : Style.normalFill)
+            border.width: 1
+            border.color: selected ? menu.accentColor : Util.alpha(Commons.Color.popups.text, 0.18)
+
+            Text {
+              id: modeText
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: modelData.label
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+
+            MouseArea {
+              id: modeMouse
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: menu.accentModeSelected(modelData.id)
+            }
+          }
+        }
+      }
     }
   }
 

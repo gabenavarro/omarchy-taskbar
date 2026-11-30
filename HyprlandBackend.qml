@@ -122,10 +122,15 @@ Item {
   }
 
   onActiveWorkspaceIdChanged: {
-    if (activeWorkspaceId >= 1) readMode(activeWorkspaceId, false)
+    endPeek(false)
+    if (activeWorkspaceId >= 1) {
+      readMode(activeWorkspaceId, false)
+      basePropsTimer.restart()
+    }
   }
 
   Component.onCompleted: refreshModes()
+  Component.onDestruction: endPeek(false)
 
   Timer {
     id: refreshTimer
@@ -256,7 +261,10 @@ Item {
       var minimized = !!ws && TaskbarModel.isMinimizedWorkspace(wsName)
       var minimizedFrom = minimized ? TaskbarModel.minimizedFromWorkspace(tags) : -1
       var hasFloatingTag = tags.indexOf("omarchy-floating-workspace") >= 0
+      var hasTransparentTag = tags.indexOf("transparent-window") >= 0 || tags.indexOf("transparent-window*") >= 0
       var title = String(wayland.title || ht.title || (entry ? entry.name : wayland.appId) || "")
+      var at = Array.isArray(ipc.at) && ipc.at.length >= 2 ? ipc.at : [0, 0]
+      var size = Array.isArray(ipc.size) && ipc.size.length >= 2 ? ipc.size : [0, 0]
 
       out.push({
         key: entry ? TaskbarModel.normalizeId(entry.id) : String(wayland.appId),
@@ -273,6 +281,13 @@ Item {
         urgent: Boolean(ht.urgent),
         isFloating: Boolean(ipc.floating),
         hasFloatingTag: hasFloatingTag,
+        hasTransparentTag: hasTransparentTag,
+        x: Number(at[0]) || 0,
+        y: Number(at[1]) || 0,
+        width: Number(size[0]) || 0,
+        height: Number(size[1]) || 0,
+        monitorId: ipc.monitor !== undefined ? Number(ipc.monitor) : -1,
+        focusHistoryID: ipc.focusHistoryID !== undefined ? Number(ipc.focusHistoryID) : 9999,
         tags: tags,
         wayland: wayland
       })
@@ -433,5 +448,200 @@ Item {
       }
     }
     Util.execArgv(["uwsm-app", "--", "gtk-launch", String(entry.id) + ".desktop"])
+  }
+
+  // ---------------------------------------------------------------- Aero Peek
+  // Temporarily dims other windows on the active workspace and raises a hidden
+  // floating window when hovering a preview tile, restoring exact opacity props
+  // and z-order on exit.
+  property var peekWindow: null
+  property string peekOriginalFocusAddress: ""
+  property var peekTouchedAddresses: []
+  property var peekSavedProps: ({})
+  property bool peekRaisedFloating: false
+  property var cachedBaseProps: ({})
+  property var basePropsPendingAddrs: []
+
+  onRawWindowsChanged: {
+    if (!peekWindow) basePropsTimer.restart()
+  }
+
+  Timer {
+    id: basePropsTimer
+    interval: 150
+    repeat: false
+    onTriggered: root.captureBaseProps()
+  }
+
+  Process {
+    id: basePropsProc
+    stdout: StdioCollector {
+      onStreamFinished: {
+        if (root.peekWindow) return
+        var addrs = root.basePropsPendingAddrs
+        var lines = String(text || "").split("\n").filter(function(line) {
+          return line.trim() !== ""
+        })
+        if (lines.length < addrs.length * 4) return
+        var next = Object.assign({}, root.cachedBaseProps)
+        for (var i = 0; i < addrs.length; i++) {
+          var base = i * 4
+          var op = lines[base].trim()
+          var inOp = lines[base + 1].trim()
+          var ovr = lines[base + 2].trim()
+          var iovr = lines[base + 3].trim()
+          if (op && inOp && (ovr === "true" || ovr === "false") && (iovr === "true" || iovr === "false")) {
+            next[addrs[i]] = { op: op, inOp: inOp, ovr: ovr, iovr: iovr }
+          }
+        }
+        root.cachedBaseProps = next
+      }
+    }
+  }
+
+  function defaultBaseProps(win) {
+    if (win && win.hasFloatingTag) {
+      return { op: "1", inOp: "1", ovr: "true", iovr: "true" }
+    }
+    if (win && win.hasTransparentTag) {
+      return { op: "0.985", inOp: "0.96", ovr: "false", iovr: "false" }
+    }
+    return { op: "1", inOp: "1", ovr: "false", iovr: "false" }
+  }
+
+  function captureBaseProps() {
+    if (peekWindow || basePropsProc.running) return
+    var addrs = []
+    var batch = []
+    var list = rawWindows
+    for (var i = 0; i < list.length; i++) {
+      var w = list[i]
+      if (!w || w.minimized || w.workspaceId !== activeWorkspaceId) continue
+      var addr = validAddress(w.address)
+      if (!addr) continue
+      addrs.push(addr)
+      batch.push("getprop address:" + addr + " opacity")
+      batch.push("getprop address:" + addr + " opacity_inactive")
+      batch.push("getprop address:" + addr + " opacity_override")
+      batch.push("getprop address:" + addr + " opacity_inactive_override")
+    }
+    if (addrs.length === 0) return
+    basePropsPendingAddrs = addrs
+    basePropsProc.command = ["hyprctl", "--batch", batch.join(";")]
+    basePropsProc.running = true
+  }
+
+  function applyWindowOpacityProps(addr, op, inOp, ovr, iovr) {
+    var safeAddr = validAddress(addr)
+    if (!safeAddr) return
+    dispatch(
+      "hl.dsp.window.set_prop({ prop = \"opacity\", value = \"" + op + "\", window = \"address:" + safeAddr + "\" })",
+      "setprop address:" + safeAddr + " opacity " + op
+    )
+    dispatch(
+      "hl.dsp.window.set_prop({ prop = \"opacity_inactive\", value = \"" + inOp + "\", window = \"address:" + safeAddr + "\" })",
+      "setprop address:" + safeAddr + " opacity_inactive " + inOp
+    )
+    dispatch(
+      "hl.dsp.window.set_prop({ prop = \"opacity_override\", value = \"" + ovr + "\", window = \"address:" + safeAddr + "\" })",
+      "setprop address:" + safeAddr + " opacity_override " + ovr
+    )
+    dispatch(
+      "hl.dsp.window.set_prop({ prop = \"opacity_inactive_override\", value = \"" + iovr + "\", window = \"address:" + safeAddr + "\" })",
+      "setprop address:" + safeAddr + " opacity_inactive_override " + iovr
+    )
+  }
+
+  function startPeek(win) {
+    if (!win || win.minimized || win.workspaceId !== activeWorkspaceId) {
+      endPeek(false)
+      return
+    }
+    var targetAddr = validAddress(win.address)
+    if (!targetAddr) {
+      endPeek(false)
+      return
+    }
+    if (peekWindow && peekWindow.address === targetAddr) return
+
+    var list = rawWindows
+    if (!peekWindow) {
+      var topAddr = ""
+      var bestHistory = 999999
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i]
+        if (!c || c.minimized || c.workspaceId !== activeWorkspaceId) continue
+        if (c.activated) { topAddr = c.address; break }
+        if (c.focusHistoryID < bestHistory) {
+          bestHistory = c.focusHistoryID
+          topAddr = c.address
+        }
+      }
+      peekOriginalFocusAddress = topAddr
+    }
+
+    peekWindow = win
+    var touched = peekTouchedAddresses.slice()
+    var saved = Object.assign({}, peekSavedProps)
+
+    for (var j = 0; j < list.length; j++) {
+      var w = list[j]
+      if (!w || w.minimized || w.workspaceId !== activeWorkspaceId) continue
+      var addr = validAddress(w.address)
+      if (!addr) continue
+      if (!saved[addr]) {
+        saved[addr] = cachedBaseProps[addr] || defaultBaseProps(w)
+      }
+      if (touched.indexOf(addr) === -1) touched.push(addr)
+      if (addr === targetAddr) {
+        applyWindowOpacityProps(addr, "1", "1", "true", "true")
+      } else {
+        applyWindowOpacityProps(addr, "0.18", "0.18", "true", "true")
+      }
+    }
+
+    peekSavedProps = saved
+    peekTouchedAddresses = touched
+
+    if (win.isFloating || activeWorkspaceFloating) {
+      dispatch(
+        "hl.dsp.window.alter_zorder({ mode = \"top\", window = \"address:" + targetAddr + "\" })",
+        "alterzorder top,address:" + targetAddr
+      )
+      peekRaisedFloating = true
+    }
+  }
+
+  function endPeek(commitSelection) {
+    var touched = peekTouchedAddresses
+    var saved = peekSavedProps
+    var origAddr = peekOriginalFocusAddress
+    var lastWin = peekWindow
+    var hadRaised = peekRaisedFloating
+
+    if (!lastWin && touched.length === 0) return
+
+    for (var i = 0; i < touched.length; i++) {
+      var addr = validAddress(touched[i])
+      if (!addr) continue
+      var props = saved[addr] || { op: "1", inOp: "1", ovr: "false", iovr: "false" }
+      applyWindowOpacityProps(addr, props.op, props.inOp, props.ovr, props.iovr)
+    }
+
+    if (!commitSelection && hadRaised && origAddr && (!lastWin || origAddr !== lastWin.address)) {
+      var safeOrig = validAddress(origAddr)
+      if (safeOrig) {
+        dispatch(
+          "hl.dsp.window.alter_zorder({ mode = \"top\", window = \"address:" + safeOrig + "\" })",
+          "alterzorder top,address:" + safeOrig
+        )
+      }
+    }
+
+    peekWindow = null
+    peekTouchedAddresses = []
+    peekSavedProps = ({})
+    peekOriginalFocusAddress = ""
+    peekRaisedFloating = false
   }
 }

@@ -3,6 +3,115 @@
 
 var MINIMIZED_WORKSPACE = "special:minimized"
 var MINIMIZED_TAG_PREFIX = "omarchy-minimized-from-"
+var ACCENT_MODES = ["wallpaper", "theme", "neutral", "custom"]
+
+function normalizeAccentMode(mode) {
+  var value = String(mode || "").trim().toLowerCase()
+  return ACCENT_MODES.indexOf(value) >= 0 ? value : "wallpaper"
+}
+
+function isValidHexColor(value) {
+  return /^#[0-9a-fA-F]{6}$/.test(String(value || "").trim())
+}
+
+function parseHexColor(hex) {
+  var clean = String(hex || "").trim()
+  if (!isValidHexColor(clean)) return null
+  return {
+    r: parseInt(clean.slice(1, 3), 16),
+    g: parseInt(clean.slice(3, 5), 16),
+    b: parseInt(clean.slice(5, 7), 16)
+  }
+}
+
+function rgbToHsl(r, g, b) {
+  var rn = r / 255
+  var gn = g / 255
+  var bn = b / 255
+  var max = Math.max(rn, gn, bn)
+  var min = Math.min(rn, gn, bn)
+  var h = 0
+  var s = 0
+  var l = (max + min) / 2
+  if (max !== min) {
+    var d = max - min
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min)
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0)
+    else if (max === gn) h = (bn - rn) / d + 2
+    else h = (rn - gn) / d + 4
+    h /= 6
+  }
+  return { h: h, s: s, l: l }
+}
+
+function hslToHex(h, s, l) {
+  function hue2rgb(p, q, t) {
+    if (t < 0) t += 1
+    if (t > 1) t -= 1
+    if (t < 1 / 6) return p + (q - p) * 6 * t
+    if (t < 1 / 2) return q
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6
+    return p
+  }
+  var r, g, b
+  if (s === 0) {
+    r = g = b = l
+  } else {
+    var q = l < 0.5 ? l * (1 + s) : l + s - l * s
+    var p = 2 * l - q
+    r = hue2rgb(p, q, h + 1 / 3)
+    g = hue2rgb(p, q, h)
+    b = hue2rgb(p, q, h - 1 / 3)
+  }
+  function hexByte(x) {
+    var v = Math.max(0, Math.min(255, Math.round(x * 255))).toString(16)
+    return v.length < 2 ? "0" + v : v
+  }
+  return "#" + hexByte(r) + hexByte(g) + hexByte(b)
+}
+
+// Selects the most vibrant, legible accent color from ImageMagick's
+// `txt:-` palette output and clamps lightness so borders/highlights stay crisp.
+function pickWallpaperAccent(magickText, fallbackHex) {
+  var fallback = isValidHexColor(fallbackHex) ? String(fallbackHex).trim().toLowerCase() : "#7aa2f7"
+  var matches = String(magickText || "").match(/#[0-9a-fA-F]{6}\b/g)
+  if (!matches || matches.length === 0) return fallback
+
+  var seen = {}
+  var best = null
+  var bestScore = -1
+  var fallbackCandidate = null
+  var fallbackScore = -1
+
+  for (var i = 0; i < matches.length; i++) {
+    var hex = matches[i].toLowerCase()
+    if (seen[hex]) continue
+    seen[hex] = true
+    var rgb = parseHexColor(hex)
+    if (!rgb) continue
+    var hsl = rgbToHsl(rgb.r, rgb.g, rgb.b)
+
+    // Mildly prefer mid-lightness colors as fallback if the image is grayscale.
+    var neutralScore = 1 - Math.abs(hsl.l - 0.55)
+    if (neutralScore > fallbackScore) {
+      fallbackScore = neutralScore
+      fallbackCandidate = hsl
+    }
+
+    if (hsl.l < 0.16 || hsl.l > 0.88 || hsl.s < 0.12) continue
+    var lWeight = Math.max(0.15, 1 - Math.abs(hsl.l - 0.58) * 1.35)
+    var score = hsl.s * lWeight
+    if (score > bestScore) {
+      bestScore = score
+      best = hsl
+    }
+  }
+
+  var chosen = best || fallbackCandidate
+  if (!chosen) return fallback
+  var clampedL = Math.max(0.48, Math.min(0.72, chosen.l))
+  return hslToHex(chosen.h, chosen.s, clampedL)
+}
 
 function normalizeId(value) {
   var id = String(value || "").trim()
@@ -190,6 +299,13 @@ if (typeof module !== "undefined") {
   module.exports = {
     MINIMIZED_WORKSPACE: MINIMIZED_WORKSPACE,
     MINIMIZED_TAG_PREFIX: MINIMIZED_TAG_PREFIX,
+    ACCENT_MODES: ACCENT_MODES,
+    normalizeAccentMode: normalizeAccentMode,
+    isValidHexColor: isValidHexColor,
+    parseHexColor: parseHexColor,
+    rgbToHsl: rgbToHsl,
+    hslToHex: hslToHex,
+    pickWallpaperAccent: pickWallpaperAccent,
     normalizeId: normalizeId,
     normalizePinnedIds: normalizePinnedIds,
     clampPlainText: clampPlainText,
