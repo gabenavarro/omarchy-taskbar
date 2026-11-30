@@ -229,6 +229,15 @@ BarWidget {
     onTriggered: root.settleLaunches()
   }
 
+  function hideTaskViewIfOpen() {
+    if (root.bar && root.bar.shell
+        && typeof root.bar.shell.isPluginOpen === "function"
+        && typeof root.bar.shell.hide === "function"
+        && root.bar.shell.isPluginOpen("gabenavarro.taskbar")) {
+      root.bar.shell.hide("gabenavarro.taskbar")
+    }
+  }
+
   function launchApp(key) {
     var entry = backend.entryById(key)
     if (!entry) return
@@ -241,6 +250,7 @@ BarWidget {
 
   function activateItem(item, anchorSlot) {
     if (!item) return
+    hideTaskViewIfOpen()
     if (item.windows.length === 0) {
       closeHoverPreview(false)
       launchApp(item.key)
@@ -347,6 +357,7 @@ BarWidget {
   }
 
   function openContextMenu(key, anchor) {
+    hideTaskViewIfOpen()
     closeHoverPreview(false)
     if (root.bar) root.bar.hideTooltip(anchor)
     if (menuShown && menuKey === key) {
@@ -912,6 +923,7 @@ BarWidget {
         if (mouse.button === Qt.RightButton) {
           root.openContextMenu(slot.key, slot)
         } else if (mouse.button === Qt.MiddleButton) {
+          root.hideTaskViewIfOpen()
           root.closeHoverPreview(false)
           root.closeContextMenu()
           root.launchApp(slot.key)

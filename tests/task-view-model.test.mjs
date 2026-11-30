@@ -183,3 +183,30 @@ test('buildMiniDesktopWindows maps coordinates, sorts bottom-to-top, excludes mi
   assert.ok(clamped[0].x >= 0 && clamped[0].y >= 0 && clamped[0].x + clamped[0].width <= 200 && clamped[0].y + clamped[0].height <= 100);
   assert.deepEqual({ x: clamped[2].x, y: clamped[2].y, width: clamped[2].width, height: clamped[2].height }, { x: 100, y: 50, width: 100, height: 50 });
 });
+
+test('windowsForWorkspace and buildMiniDesktopWindows accept QVariantList-like objects where Array.isArray is false', () => {
+  const variantList = {
+    0: { address: '0x1', workspaceId: 2, x: 0, y: 0, width: 960, height: 1080, activated: false, minimized: false },
+    1: { address: '0x2', workspaceId: 2, x: 960, y: 0, width: 960, height: 1080, activated: true, minimized: false },
+    length: 2
+  };
+  assert.equal(Array.isArray(variantList), false);
+
+  const wsWins = model.windowsForWorkspace(variantList, 2);
+  assert.equal(wsWins.length, 2);
+
+  const mini = model.buildMiniDesktopWindows(variantList, { x: 0, y: 0, width: 1920, height: 1080 }, 200, 100, 8);
+  assert.equal(mini.length, 2);
+  assert.deepEqual(mini.map(m => m.win.address), ['0x1', '0x2']);
+  assert.equal(mini[0].x, 0);
+  assert.equal(mini[1].x, 100);
+});
+
+test('computeOverlayInsets reserves only the active visible bar edge when no fullscreen window hides it', () => {
+  assert.deepEqual(model.computeOverlayInsets('top', 30, true, false), { top: 30, bottom: 0, left: 0, right: 0 });
+  assert.deepEqual(model.computeOverlayInsets('bottom', 32, true, false), { top: 0, bottom: 32, left: 0, right: 0 });
+  assert.deepEqual(model.computeOverlayInsets('left', 44, true, false), { top: 0, bottom: 0, left: 44, right: 0 });
+  assert.deepEqual(model.computeOverlayInsets('right', 44, true, false), { top: 0, bottom: 0, left: 0, right: 44 });
+  assert.deepEqual(model.computeOverlayInsets('top', 30, false, false), { top: 0, bottom: 0, left: 0, right: 0 });
+  assert.deepEqual(model.computeOverlayInsets('top', 30, true, true), { top: 0, bottom: 0, left: 0, right: 0 });
+});

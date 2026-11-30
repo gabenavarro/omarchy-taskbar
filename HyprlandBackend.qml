@@ -77,6 +77,15 @@ Item {
     return false
   }
 
+  readonly property bool activeWorkspaceHasFullscreen: {
+    if (!(activeWorkspaceId >= 1)) return false
+    var list = rawWindows
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i].minimized && list[i].workspaceId === activeWorkspaceId && list[i].fullscreen) return true
+    }
+    return false
+  }
+
   function readMode(workspaceId, force) {
     if (!(workspaceId >= 1)) return
     if (!force && root.modes[workspaceId] !== undefined) return
@@ -312,6 +321,7 @@ Item {
         activated: Boolean(ht.activated || wayland.activated),
         urgent: Boolean(ht.urgent),
         isFloating: Boolean(ipc.floating),
+        fullscreen: Boolean((Number(ipc.fullscreen) & 2) !== 0),
         hasFloatingTag: hasFloatingTag,
         hasTransparentTag: hasTransparentTag,
         x: Number(at[0]) || 0,
