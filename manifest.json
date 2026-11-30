@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "id": "gabenavarro.taskbar",
+  "name": "Taskbar",
+  "version": "0.1.0",
+  "author": "Gabriel Navarro",
+  "license": "MIT",
+  "description": "Windows 10-inspired slim unified taskbar with virtual desktop isolation and zero-copy live GPU hover previews.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Taskbar",
+    "description": "Pinned and active-workspace apps in the Omarchy bar with live GPU hover previews.",
+    "category": "Compositor",
+    "aliases": ["taskbar", "apps"],
+    "allowMultiple": true,
+    "defaultSection": "center",
+    "defaults": {
+      "role": "apps",
+      "iconSize": 19,
+      "hoverDelayMs": 240,
+      "showHoverPreviews": true,
+      "isolateWorkspaces": true
+    },
+    "schema": [
+      {
+        "key": "role",
+        "type": "enum",
+        "label": "Widget role",
+        "options": ["apps"],
+        "defaultValue": "apps",
+        "description": "Display mode for this taskbar instance."
+      },
+      {
+        "key": "iconSize",
+        "type": "integer",
+        "label": "Icon size",
+        "min": 14,
+        "max": 28,
+        "step": 1,
+        "defaultValue": 19
+      },
+      {
+        "key": "hoverDelayMs",
+        "type": "integer",
+        "label": "Hover preview delay (ms)",
+        "min": 80,
+        "max": 800,
+        "step": 20,
+        "defaultValue": 240
+      },
+      {
+        "key": "showHoverPreviews",
+        "type": "boolean",
+        "label": "Show live hover previews",
+        "defaultValue": true
+      },
+      {
+        "key": "isolateWorkspaces",
+        "type": "boolean",
+        "label": "Isolate apps to active workspace",
+        "defaultValue": true
+      }
+    ]
+  }
+}

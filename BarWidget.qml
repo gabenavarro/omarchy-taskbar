@@ -1,0 +1,648 @@
+import QtQuick
+import Quickshell
+import Quickshell.Hyprland
+import Quickshell.Io
+import qs.Commons
+import qs.Commons as Commons
+import qs.Ui
+import "TaskbarModel.js" as TaskbarModel
+
+BarWidget {
+  id: root
+
+  readonly property string role: String(setting("role", "apps"))
+  readonly property int configuredIconSize: Math.max(14, Math.min(28, Number(setting("iconSize", 19)) || 19))
+  readonly property int effectiveIconSize: Math.min(configuredIconSize, Math.max(14, barSize - 8))
+  readonly property int slotWidth: vertical ? barSize : Math.max(effectiveIconSize + Style.space(12), Style.space(30))
+  readonly property int slotHeight: vertical ? Math.max(effectiveIconSize + Style.space(10), Style.space(28)) : barSize
+  readonly property int slotSpacing: Style.space(2)
+  readonly property int hoverDelayMs: Math.max(60, Number(setting("hoverDelayMs", 240)) || 240)
+  readonly property bool showHoverPreviews: setting("showHoverPreviews", true) !== false
+  readonly property bool isolateWorkspaces: setting("isolateWorkspaces", true) !== false
+
+  readonly property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/taskbar.json"
+  readonly property var defaultPinnedIds: [
+    "org.gnome.Nautilus",
+    "firefox",
+    "chromium",
+    "com.mitchellh.ghostty",
+    "omacalc",
+    "omawrite",
+    "YouTube"
+  ]
+
+  property var pinnedKeys: defaultPinnedIds.slice()
+  property var launches: ({})
+  readonly property int launchTimeoutMs: 10000
+
+  function loadConfig(rawText) {
+    var text = String(rawText || "").trim()
+    if (!text) {
+      root.pinnedKeys = root.defaultPinnedIds.slice()
+      return
+    }
+    try {
+      var parsed = JSON.parse(text)
+      if (parsed && Array.isArray(parsed.pinned)) {
+        root.pinnedKeys = TaskbarModel.normalizePinnedIds(parsed.pinned)
+        return
+      }
+    } catch (e) {
+      console.warn("gabenavarro.taskbar: invalid taskbar.json, using defaults:", e)
+    }
+    root.pinnedKeys = root.defaultPinnedIds.slice()
+  }
+
+  function savePins(nextPins) {
+    var normalized = TaskbarModel.normalizePinnedIds(nextPins)
+    root.pinnedKeys = normalized
+    configFile.setText(JSON.stringify({ pinned: normalized }, null, 2) + "\n")
+  }
+
+  FileView {
+    id: configFile
+    path: root.configPath
+    watchChanges: true
+    atomicWrites: true
+    printErrors: false
+    onLoaded: root.loadConfig(text())
+    onLoadFailed: root.loadConfig("")
+    onFileChanged: reload()
+  }
+
+  HyprlandBackend {
+    id: backend
+    screen: root.QsWindow.window ? root.QsWindow.window.screen : null
+  }
+
+  readonly property var installedPinnedKeys: {
+    var _rev = (DesktopEntries.applications.values || []).length
+    return root.pinnedKeys.filter(function(id) {
+      return !!backend.entryById(id)
+    })
+  }
+
+  readonly property var items: TaskbarModel.buildTaskbarItems(
+    installedPinnedKeys,
+    backend.rawWindows,
+    backend.activeWorkspaceId,
+    root.isolateWorkspaces
+  )
+
+  readonly property var itemsByKey: {
+    var map = {}
+    for (var i = 0; i < root.items.length; i++) map[root.items[i].key] = root.items[i]
+    return map
+  }
+
+  function itemForKey(key) {
+    return root.itemsByKey[key] || null
+  }
+
+  // Keep slot delegates stable across window open/close updates so hovered
+  // slots and anchors do not tear down under the pointer.
+  ListModel { id: slotModel }
+
+  onItemsChanged: syncSlotModel()
+  Component.onCompleted: syncSlotModel()
+
+  function syncSlotModel() {
+    var keys = root.items.map(function(item) { return item.key })
+    for (var i = 0; i < keys.length; i++) {
+      if (i < slotModel.count && slotModel.get(i).key === keys[i]) continue
+      var found = -1
+      for (var j = i + 1; j < slotModel.count; j++) {
+        if (slotModel.get(j).key === keys[i]) { found = j; break }
+      }
+      if (found >= 0) slotModel.move(found, i, 1)
+      else slotModel.insert(i, { key: keys[i] })
+    }
+    if (slotModel.count > keys.length) {
+      slotModel.remove(keys.length, slotModel.count - keys.length)
+    }
+    settleLaunches()
+  }
+
+  function isLaunching(key) {
+    return root.launches[key] !== undefined
+  }
+
+  function settleLaunches() {
+    var next = {}
+    var changed = false
+    var now = Date.now()
+    for (var key in root.launches) {
+      var launch = root.launches[key]
+      var item = root.itemsByKey[key]
+      var count = item ? item.windows.length : 0
+      if (count > launch.windows || now - launch.at > root.launchTimeoutMs) changed = true
+      else next[key] = launch
+    }
+    if (changed) root.launches = next
+  }
+
+  Timer {
+    interval: 1000
+    repeat: true
+    running: Object.keys(root.launches).length > 0
+    onTriggered: root.settleLaunches()
+  }
+
+  function launchApp(key) {
+    var entry = backend.entryById(key)
+    if (!entry) return
+    var item = itemForKey(key)
+    var next = Object.assign({}, root.launches)
+    next[key] = { at: Date.now(), windows: item ? item.windows.length : 0 }
+    root.launches = next
+    backend.launchEntry(entry)
+  }
+
+  function activateItem(item) {
+    if (!item) return
+    if (item.windows.length === 0) {
+      launchApp(item.key)
+      return
+    }
+    if (item.windows.length === 1) {
+      var onlyWin = item.windows[0]
+      if (onlyWin.activated && !onlyWin.minimized) {
+        // On floating workspaces, clicking the focused icon minimizes it;
+        // on tiled workspaces, keep focus to avoid unexpected tile reflows.
+        if (backend.activeWorkspaceFloating) {
+          backend.minimizeWindow(onlyWin, backend.activeWorkspaceId)
+        }
+        return
+      }
+      backend.focusWindow(onlyWin, backend.activeWorkspaceId)
+      return
+    }
+    var nextIdx = TaskbarModel.pickNextWindow(item.windows)
+    if (nextIdx >= 0) backend.focusWindow(item.windows[nextIdx], backend.activeWorkspaceId)
+  }
+
+  // Hover preview & context menu state
+  property string hoverKey: ""
+  property Item hoverAnchor: null
+  property bool hoverShown: false
+
+  property string menuKey: ""
+  property Item menuAnchor: null
+  property bool menuShown: false
+
+  readonly property var hoverItem: hoverKey ? itemForKey(hoverKey) : null
+  readonly property var menuItem: menuKey ? itemForKey(menuKey) : null
+
+  onHoverItemChanged: {
+    if (hoverShown && (!hoverItem || hoverItem.windows.length === 0)) {
+      closeHoverPreview()
+    }
+  }
+
+  onMenuItemChanged: {
+    if (menuShown && !menuItem) closeContextMenu()
+  }
+
+  function closeHoverPreview() {
+    hoverOpenTimer.stop()
+    hoverCloseTimer.stop()
+    hoverShown = false
+    hoverKey = ""
+    hoverAnchor = null
+  }
+
+  function closeContextMenu() {
+    menuShown = false
+    menuKey = ""
+    menuAnchor = null
+  }
+
+  function scheduleHoverPreview(key, anchor) {
+    if (!root.showHoverPreviews || root.menuShown) return
+    var item = itemForKey(key)
+    if (!item || item.windows.length === 0) {
+      hoverOpenTimer.stop()
+      if (hoverShown) hoverCloseTimer.restart()
+      return
+    }
+    hoverCloseTimer.stop()
+    hoverKey = key
+    hoverAnchor = anchor
+    if (hoverShown) {
+      // Instant zero-delay switch when moving across running icons.
+      hoverOpenTimer.stop()
+    } else {
+      hoverOpenTimer.restart()
+    }
+  }
+
+  function scheduleHoverClose() {
+    hoverOpenTimer.stop()
+    if (hoverShown) hoverCloseTimer.restart()
+    else {
+      hoverKey = ""
+      hoverAnchor = null
+    }
+  }
+
+  function openContextMenu(key, anchor) {
+    closeHoverPreview()
+    if (root.bar) root.bar.hideTooltip(anchor)
+    if (menuShown && menuKey === key) {
+      closeContextMenu()
+      return
+    }
+    menuKey = key
+    menuAnchor = anchor
+    menuShown = true
+  }
+
+  Timer {
+    id: hoverOpenTimer
+    interval: root.hoverDelayMs
+    repeat: false
+    onTriggered: {
+      if (!root.menuShown && root.hoverItem && root.hoverItem.windows.length > 0 && root.hoverAnchor) {
+        if (root.bar) root.bar.hideTooltip(root.hoverAnchor)
+        root.hoverShown = true
+      }
+    }
+  }
+
+  Timer {
+    id: hoverCloseTimer
+    interval: 160
+    repeat: false
+    onTriggered: {
+      if (!hoverPreview.hovered) root.closeHoverPreview()
+    }
+  }
+
+  QtObject {
+    id: hoverOwner
+    function close() { root.closeHoverPreview() }
+  }
+
+  QtObject {
+    id: menuOwner
+    function close() { root.closeContextMenu() }
+  }
+
+  HoverPreview {
+    id: hoverPreview
+    bar: root.bar
+    owner: hoverOwner
+    fallbackAnchor: root
+    targetAnchor: root.hoverAnchor
+    item: root.hoverItem
+    backend: backend
+    shown: root.hoverShown && !root.menuShown
+    onHoveredChanged: {
+      if (hovered) hoverCloseTimer.stop()
+      else if (root.hoverShown) hoverCloseTimer.restart()
+    }
+    onWindowSelected: function(win) {
+      root.closeHoverPreview()
+      backend.focusWindow(win, backend.activeWorkspaceId)
+    }
+    onWindowCloseRequested: function(win) {
+      backend.closeWindow(win)
+    }
+  }
+
+  ContextMenu {
+    id: contextMenu
+    bar: root.bar
+    owner: menuOwner
+    fallbackAnchor: root
+    targetAnchor: root.menuAnchor
+    item: root.menuItem
+    appName: root.menuItem ? backend.nameForKey(root.menuItem.key) : ""
+    hasEntry: !!root.menuItem && !!backend.entryById(root.menuItem.key)
+    canMoveLeft: !!root.menuItem && root.pinnedKeys.indexOf(root.menuItem.key) > 0
+    canMoveRight: !!root.menuItem && root.pinnedKeys.indexOf(root.menuItem.key) >= 0
+      && root.pinnedKeys.indexOf(root.menuItem.key) < root.pinnedKeys.length - 1
+    workspaceSlots: backend.workspaceSlots
+    activeWorkspaceId: backend.activeWorkspaceId
+    shown: root.menuShown
+    onDismissed: root.closeContextMenu()
+    onNewWindowRequested: {
+      var key = root.menuItem ? root.menuItem.key : ""
+      root.closeContextMenu()
+      if (key) root.launchApp(key)
+    }
+    onTogglePinRequested: {
+      var item = root.menuItem
+      root.closeContextMenu()
+      if (!item) return
+      root.savePins(item.pinned
+        ? TaskbarModel.unpinApp(root.pinnedKeys, item.key)
+        : TaskbarModel.pinApp(root.pinnedKeys, item.key))
+    }
+    onMovePinRequested: function(delta) {
+      var key = root.menuItem ? root.menuItem.key : ""
+      root.closeContextMenu()
+      if (key) root.savePins(TaskbarModel.movePin(root.pinnedKeys, key, delta))
+    }
+    onMinimizeOrRestoreRequested: {
+      var item = root.menuItem
+      root.closeContextMenu()
+      if (!item || item.windows.length === 0) return
+      if (item.activeCount === 0) {
+        backend.focusWindow(item.windows[0], backend.activeWorkspaceId)
+      } else {
+        var target = null
+        for (var i = 0; i < item.windows.length; i++) {
+          if (item.windows[i].activated && !item.windows[i].minimized) { target = item.windows[i]; break }
+          if (!target && !item.windows[i].minimized) target = item.windows[i]
+        }
+        if (target) backend.minimizeWindow(target, backend.activeWorkspaceId)
+      }
+    }
+    onMoveToWorkspaceRequested: function(wsId) {
+      var item = root.menuItem
+      root.closeContextMenu()
+      if (!item || item.windows.length === 0) return
+      var target = item.windows[0]
+      for (var i = 0; i < item.windows.length; i++) {
+        if (item.windows[i].activated) { target = item.windows[i]; break }
+      }
+      backend.moveWindowToWorkspace(target, wsId, false)
+    }
+    onFocusOtherWindowRequested: function(win) {
+      root.closeContextMenu()
+      backend.focusWindow(win, win ? win.workspaceId : backend.activeWorkspaceId)
+    }
+    onCloseAllRequested: {
+      var wins = root.menuItem ? root.menuItem.windows.slice() : []
+      root.closeContextMenu()
+      for (var i = 0; i < wins.length; i++) backend.closeWindow(wins[i])
+    }
+  }
+
+  readonly property var windowScreen: root.QsWindow.window ? root.QsWindow.window.screen : null
+  readonly property int maxStripWidth: windowScreen
+    ? Math.max(Style.space(220), Math.round(windowScreen.width * 0.45))
+    : Style.space(640)
+  readonly property int maxStripHeight: windowScreen
+    ? Math.max(Style.space(220), Math.round(windowScreen.height * 0.45))
+    : Style.space(520)
+
+  visible: slotModel.count > 0
+  implicitWidth: vertical ? barSize : Math.min(maxStripWidth, stripFlow.implicitWidth)
+  implicitHeight: vertical ? Math.min(maxStripHeight, stripFlow.implicitHeight) : barSize
+
+  Flickable {
+    id: stripFlick
+    anchors.fill: parent
+    contentWidth: stripFlow.implicitWidth
+    contentHeight: stripFlow.implicitHeight
+    clip: true
+    boundsBehavior: Flickable.StopAtBounds
+    interactive: root.vertical ? (contentHeight > height) : (contentWidth > width)
+
+    WheelHandler {
+      acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+      enabled: root.vertical ? (stripFlick.contentHeight > stripFlick.height) : (stripFlick.contentWidth > stripFlick.width)
+      onWheel: function(event) {
+        var delta = event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x
+        if (root.vertical) {
+          stripFlick.contentY = Util.clamp(stripFlick.contentY - delta * 0.4, 0, Math.max(0, stripFlick.contentHeight - stripFlick.height))
+        } else {
+          stripFlick.contentX = Util.clamp(stripFlick.contentX - delta * 0.4, 0, Math.max(0, stripFlick.contentWidth - stripFlick.width))
+        }
+      }
+    }
+
+    Flow {
+      id: stripFlow
+      flow: root.vertical ? Flow.TopToBottom : Flow.LeftToRight
+      spacing: root.slotSpacing
+
+      Repeater {
+        id: slotRepeater
+        model: slotModel
+
+        delegate: TaskbarSlot {}
+      }
+    }
+  }
+
+  component TaskbarSlot: Item {
+    id: slot
+
+    required property string key
+    required property int index
+
+    readonly property var item: root.itemForKey(key)
+    readonly property string appName: backend.nameForKey(key)
+    readonly property int winCount: item ? item.windows.length : 0
+    readonly property int activeCount: item ? item.activeCount : 0
+    readonly property int minimizedCount: item ? item.minimizedCount : 0
+    readonly property bool isFocused: !!item && item.focused
+    readonly property bool isUrgent: !!item && item.urgent
+    readonly property bool isRunning: winCount > 0
+    readonly property bool isLaunching: root.isLaunching(key)
+    readonly property bool slotHovered: slotHover.hovered
+
+    // Required Bar.qml clickTarget contract so Bar.qml's overlay MouseArea
+    // routes left-clicks and tactile press feedback cleanly without losing
+    // widget drag-reordering.
+    property bool interactive: true
+    property bool pressable: true
+    property bool concealed: false
+    property int heldButtons: Qt.NoButton
+    property var registeredBar: null
+    property real launchPulse: 1
+
+    function syncClickRegistration() {
+      if (registeredBar && registeredBar.unregisterClickTarget) registeredBar.unregisterClickTarget(slot)
+      registeredBar = root.bar
+      if (registeredBar && registeredBar.registerClickTarget) registeredBar.registerClickTarget(slot)
+    }
+
+    function triggerPress(button) {
+      if (root.bar) root.bar.hideTooltip(slot)
+      if (button === Qt.LeftButton) {
+        root.closeContextMenu()
+        root.activateItem(slot.item)
+      }
+    }
+
+    onVisibleChanged: {
+      if (!visible && root.bar) root.bar.hideTooltip(slot)
+    }
+    Component.onCompleted: syncClickRegistration()
+    Component.onDestruction: {
+      if (root.bar) root.bar.hideTooltip(slot)
+      if (registeredBar && registeredBar.unregisterClickTarget) registeredBar.unregisterClickTarget(slot)
+    }
+
+    Connections {
+      target: root
+      function onBarChanged() { slot.syncClickRegistration() }
+    }
+
+    width: root.slotWidth
+    height: root.slotHeight
+
+    readonly property real pressScale: ((slot.heldButtons | slotMouse.pressedButtons) & (Qt.LeftButton | Qt.MiddleButton)) ? 0.9 : 1
+
+    // Subtle Windows 10-inspired tile highlight behind focused/hovered slots
+    Rectangle {
+      anchors.fill: parent
+      anchors.margins: Style.space(2)
+      radius: Math.max(2, Style.cornerRadius)
+      color: slot.isFocused
+        ? Style.selectedFill
+        : (slot.slotHovered ? Style.hoverFill : "transparent")
+      Behavior on color { ColorAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+    }
+
+    // App icon
+    Image {
+      id: iconImg
+      anchors.centerIn: parent
+      anchors.verticalCenterOffset: !root.vertical && slot.isRunning ? -1 : 0
+      width: root.effectiveIconSize
+      height: root.effectiveIconSize
+      sourceSize: Qt.size(root.effectiveIconSize * 2, root.effectiveIconSize * 2)
+      source: backend.iconForKey(slot.key)
+      fillMode: Image.PreserveAspectFit
+      asynchronous: true
+      smooth: true
+      mipmap: true
+      opacity: slot.isLaunching ? slot.launchPulse : (slot.isRunning ? (slot.activeCount === 0 ? 0.65 : 1.0) : 0.78)
+      scale: slot.pressScale * (slot.slotHovered && !slot.isFocused ? 1.06 : 1.0)
+
+      Behavior on scale {
+        NumberAnimation {
+          duration: Style.duration(140)
+          easing.type: Easing.Bezier
+          easing.bezierCurve: Style.easeOut
+        }
+      }
+      Behavior on opacity { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+    }
+
+    SequentialAnimation {
+      running: slot.isLaunching && !Style.reduceMotion
+      loops: Animation.Infinite
+      onRunningChanged: if (!running) slot.launchPulse = 1
+      NumberAnimation { target: slot; property: "launchPulse"; from: 1; to: 0.45; duration: Style.duration(480); easing.type: Easing.InOutSine }
+      NumberAnimation { target: slot; property: "launchPulse"; to: 1; duration: Style.duration(480); easing.type: Easing.InOutSine }
+    }
+
+    // Windows 10-style edge indicator bar:
+    // - Focused: wide accent bar
+    // - Multiple windows: dual/wider segmented bar
+    // - Single running unfocused: short centered bar
+    // - Minimized only: hollow pill outline
+    Item {
+      visible: slot.isRunning
+      anchors.bottom: root.vertical ? undefined : parent.bottom
+      anchors.bottomMargin: root.vertical ? 0 : 1
+      anchors.horizontalCenter: root.vertical ? undefined : parent.horizontalCenter
+      anchors.left: root.vertical ? parent.left : undefined
+      anchors.leftMargin: root.vertical ? 1 : 0
+      anchors.verticalCenter: root.vertical ? parent.verticalCenter : undefined
+      width: root.vertical ? 2 : (slot.isFocused ? Math.round(parent.width * 0.68) : (slot.winCount > 1 ? Style.space(14) : Style.space(8)))
+      height: root.vertical ? (slot.isFocused ? Math.round(parent.height * 0.68) : (slot.winCount > 1 ? Style.space(14) : Style.space(8))) : 2
+
+      Behavior on width { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+      Behavior on height { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
+
+      Rectangle {
+        anchors.fill: parent
+        visible: slot.activeCount > 0 && slot.winCount === 1
+        radius: 1
+        color: slot.isUrgent
+          ? Commons.Color.urgent
+          : (slot.isFocused ? Commons.Color.accent : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.7))
+      }
+
+      // Multi-window split underline
+      Row {
+        anchors.centerIn: parent
+        visible: !root.vertical && slot.activeCount > 0 && slot.winCount > 1
+        spacing: 2
+
+        Rectangle {
+          width: Math.max(4, Math.round((parent.parent.width - 2) * 0.65))
+          height: 2
+          radius: 1
+          color: slot.isUrgent ? Commons.Color.urgent : (slot.isFocused ? Commons.Color.accent : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.8))
+        }
+        Rectangle {
+          width: Math.max(3, Math.round((parent.parent.width - 2) * 0.35))
+          height: 2
+          radius: 1
+          color: Util.alpha(slot.isFocused ? Commons.Color.accent : (root.bar ? root.bar.barForeground : Commons.Color.foreground), 0.55)
+        }
+      }
+
+      Column {
+        anchors.centerIn: parent
+        visible: root.vertical && slot.activeCount > 0 && slot.winCount > 1
+        spacing: 2
+
+        Rectangle {
+          width: 2
+          height: Math.max(4, Math.round((parent.parent.height - 2) * 0.65))
+          radius: 1
+          color: slot.isUrgent ? Commons.Color.urgent : (slot.isFocused ? Commons.Color.accent : Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.8))
+        }
+        Rectangle {
+          width: 2
+          height: Math.max(3, Math.round((parent.parent.height - 2) * 0.35))
+          radius: 1
+          color: Util.alpha(slot.isFocused ? Commons.Color.accent : (root.bar ? root.bar.barForeground : Commons.Color.foreground), 0.55)
+        }
+      }
+
+      // Minimized indicator: subtle hollow outline
+      Rectangle {
+        anchors.fill: parent
+        visible: slot.activeCount === 0 && slot.minimizedCount > 0
+        radius: 1
+        color: "transparent"
+        border.width: 1
+        border.color: Util.alpha(root.bar ? root.bar.barForeground : Commons.Color.foreground, 0.55)
+      }
+    }
+
+    HoverHandler {
+      id: slotHover
+      onHoveredChanged: {
+        if (hovered) {
+          if (slot.isRunning && root.showHoverPreviews) {
+            root.scheduleHoverPreview(slot.key, slot)
+          } else if (root.bar) {
+            root.bar.showTooltip(slot, TaskbarModel.sanitizeTooltipText(slot.appName || slot.key))
+          }
+        } else {
+          if (root.bar) root.bar.hideTooltip(slot)
+          if (root.hoverKey === slot.key) root.scheduleHoverClose()
+        }
+      }
+    }
+
+    // Right-click (context menu) and middle-click (launch new window).
+    // Left-clicks pass through Bar.qml's overlay modulePointer to triggerPress().
+    MouseArea {
+      id: slotMouse
+      anchors.fill: parent
+      acceptedButtons: Qt.RightButton | Qt.MiddleButton
+      cursorShape: Qt.PointingHandCursor
+      onClicked: function(mouse) {
+        if (mouse.button === Qt.RightButton) {
+          root.openContextMenu(slot.key, slot)
+        } else if (mouse.button === Qt.MiddleButton) {
+          root.closeHoverPreview()
+          root.closeContextMenu()
+          root.launchApp(slot.key)
+        }
+      }
+    }
+  }
+}
