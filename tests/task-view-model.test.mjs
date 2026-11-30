@@ -210,3 +210,99 @@ test('computeOverlayInsets reserves only the active visible bar edge when no ful
   assert.deepEqual(model.computeOverlayInsets('top', 30, false, false), { top: 0, bottom: 0, left: 0, right: 0 });
   assert.deepEqual(model.computeOverlayInsets('top', 30, true, true), { top: 0, bottom: 0, left: 0, right: 0 });
 });
+
+test('buildMiniDesktopWindows paints fullscreen windows above buried non-activated background windows', () => {
+  const wins = [
+    { address: '0x1', x: 1800, y: 270, width: 1100, height: 760, activated: false, fullscreen: false, focusHistoryID: 0 },
+    { address: '0x2', x: 0, y: 0, width: 5120, height: 1440, activated: false, fullscreen: true, focusHistoryID: 1 }
+  ];
+  const mini = model.buildMiniDesktopWindows(wins, { x: 0, y: 0, width: 5120, height: 1440 }, 200, 60, 8);
+  assert.deepEqual(mini.map(m => m.win.address), ['0x1', '0x2']);
+});
+
+test('computeMasonryLayout maximizes screen fill and preserves distinct window aspect ratios', () => {
+  assert.deepEqual(model.computeMasonryLayout([], 1920, 900, 18, 32, 16, 16), {
+    cards: [],
+    totalWidth: 0,
+    totalHeight: 0,
+    rowCount: 0
+  });
+
+  // Two wide VS Code windows on 5024x1190 sit cleanly side-by-side in 1 row
+  const twoWide = model.computeMasonryLayout(
+    [
+      { address: '0x1', width: 2552, height: 1368 },
+      { address: '0x2', width: 2551, height: 1368 }
+    ],
+    5024,
+    1190,
+    18,
+    32,
+    16,
+    16
+  );
+  assert.equal(twoWide.rowCount, 1);
+  assert.equal(twoWide.cards.length, 2);
+  assert.ok(twoWide.cards[1].x > twoWide.cards[0].x);
+  assert.ok(twoWide.cards[0].previewWidth > 1400);
+
+  // Mixed ultrawide (5120x1440) and compact terminal (1100x760) preserve distinct aspect ratios
+  const mixed = model.computeMasonryLayout(
+    [
+      { address: '0xa', width: 5120, height: 1440 },
+      { address: '0xb', width: 1100, height: 760 }
+    ],
+    1600,
+    900,
+    18,
+    32,
+    16,
+    16
+  );
+  assert.equal(mixed.cards.length, 2);
+  assert.ok(mixed.cards[0].previewWidth > mixed.cards[1].previewWidth * 2);
+
+  // Mixed portrait + landscape + 6 multi-window layouts fit strictly inside bounds
+  const sixMixed = model.computeMasonryLayout(
+    [
+      { address: '0x1', width: 600, height: 1200 },
+      { address: '0x2', width: 1920, height: 1080 },
+      { address: '0x3', width: 1100, height: 760 },
+      { address: '0x4', width: 2560, height: 1440 },
+      { address: '0x5', width: 900, height: 1200 },
+      { address: '0x6', width: 1600, height: 900 }
+    ],
+    1800,
+    900,
+    16,
+    32,
+    16,
+    16
+  );
+  assert.equal(sixMixed.cards.length, 6);
+  assert.ok(sixMixed.rowCount >= 2);
+  for (const card of sixMixed.cards) {
+    assert.ok(card.x >= 0 && card.y >= 0);
+    assert.ok(card.x + card.width <= 1800);
+    assert.ok(card.y + card.height <= 900);
+  }
+  assert.ok(sixMixed.cards[0].previewWidth < sixMixed.cards[0].previewHeight);
+  assert.ok(sixMixed.cards[1].previewWidth > sixMixed.cards[1].previewHeight);
+});
+
+test('moveSpatialSelection navigates left/right and nearest column across uneven masonry rows', () => {
+  const cards = [
+    { row: 0, col: 0, x: 100, y: 0, width: 400, height: 200 },
+    { row: 0, col: 1, x: 520, y: 0, width: 400, height: 200 },
+    { row: 1, col: 0, x: 50, y: 220, width: 280, height: 200 },
+    { row: 1, col: 1, x: 350, y: 220, width: 280, height: 200 },
+    { row: 1, col: 2, x: 650, y: 220, width: 280, height: 200 }
+  ];
+
+  assert.equal(model.moveSpatialSelection(cards, 0, 'right'), 1);
+  assert.equal(model.moveSpatialSelection(cards, 2, 'left'), 1);
+  assert.equal(model.moveSpatialSelection(cards, 0, 'down'), 2); // center 300 -> closest is card 2 (center 190) or card 3 (490)
+  assert.equal(model.moveSpatialSelection(cards, 1, 'down'), 4); // center 720 -> closest is card 4 (center 790)
+  assert.equal(model.moveSpatialSelection(cards, 4, 'up'), 1);
+  assert.equal(model.moveSpatialSelection(cards, 4, 'down'), 4);
+});

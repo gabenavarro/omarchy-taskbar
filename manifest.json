@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "gabenavarro.taskbar",
   "name": "Taskbar",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "author": "Gabriel Navarro",
   "license": "MIT",
   "description": "Windows 10-inspired slim unified taskbar and Task View overlay with virtual desktop isolation, live GPU previews, and workspace drag-and-drop.",
