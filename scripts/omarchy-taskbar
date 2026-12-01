@@ -1,0 +1,224 @@
+#!/bin/bash
+set -euo pipefail
+
+VERSION="1.0.0"
+PLUGIN_ID="gabenavarro.taskbar"
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+
+resolve_share_dir() {
+  if [[ -n ${OMARCHY_TASKBAR_SHARE_DIR:-} && -f "$OMARCHY_TASKBAR_SHARE_DIR/StandaloneShell.qml" ]]; then
+    printf '%s\n' "$OMARCHY_TASKBAR_SHARE_DIR"
+    return 0
+  fi
+  if [[ -f "$SCRIPT_DIR/../StandaloneShell.qml" ]]; then
+    (cd -- "$SCRIPT_DIR/.." && pwd -P)
+    return 0
+  fi
+  if [[ -f "$SCRIPT_DIR/../share/omarchy-taskbar/StandaloneShell.qml" ]]; then
+    (cd -- "$SCRIPT_DIR/../share/omarchy-taskbar" && pwd -P)
+    return 0
+  fi
+  if [[ -f "/usr/share/omarchy-taskbar/StandaloneShell.qml" ]]; then
+    printf '%s\n' "/usr/share/omarchy-taskbar"
+    return 0
+  fi
+  if [[ -f "/usr/local/share/omarchy-taskbar/StandaloneShell.qml" ]]; then
+    printf '%s\n' "/usr/local/share/omarchy-taskbar"
+    return 0
+  fi
+  echo "omarchy-taskbar: could not locate StandaloneShell.qml" >&2
+  exit 1
+}
+
+detect_compositor() {
+  local pref="${OMARCHY_TASKBAR_BACKEND:-auto}"
+  pref="${pref,,}"
+  case "$pref" in
+    hyprland|niri|sway|wayland)
+      printf '%s\n' "$pref"
+      return 0
+      ;;
+    i3)
+      printf '%s\n' "sway"
+      return 0
+      ;;
+    generic)
+      printf '%s\n' "wayland"
+      return 0
+      ;;
+  esac
+  if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]]; then
+    printf '%s\n' "hyprland"
+  elif [[ -n ${NIRI_SOCKET:-} ]]; then
+    printf '%s\n' "niri"
+  elif [[ -n ${SWAYSOCK:-} || -n ${I3SOCK:-} ]]; then
+    printf '%s\n' "sway"
+  else
+    printf '%s\n' "wayland"
+  fi
+}
+
+usage() {
+  cat <<'USAGE'
+Usage: omarchy-taskbar [command] [options]
+
+Commands:
+  run [--backend <name>]       Run standalone taskbar + Task View shell via Quickshell (default)
+  toggle                       Toggle Task View (Omarchy shell if active, else standalone IPC)
+  open                         Open standalone Task View via Quickshell IPC
+  close                        Close standalone Task View via Quickshell IPC
+  install-plugin [--dest dir]  Install Omarchy shell plugin files cleanly (without symlinks)
+  doctor                       Print detected compositor backend and environment health
+  --version                    Show version
+  --help                       Show this help message
+USAGE
+}
+
+cmd_run() {
+  local backend=""
+  while (( $# > 0 )); do
+    case "$1" in
+      --backend)
+        [[ $# -ge 2 ]] || { echo "omarchy-taskbar: --backend requires a value" >&2; exit 2; }
+        backend="$2"
+        shift 2
+        ;;
+      --backend=*)
+        backend="${1#*=}"
+        shift
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        echo "omarchy-taskbar: unknown option '$1'" >&2
+        exit 2
+        ;;
+    esac
+  done
+  command -v quickshell >/dev/null 2>&1 || {
+    echo "omarchy-taskbar: quickshell is not installed or not in PATH" >&2
+    exit 1
+  }
+  local share_dir
+  share_dir="$(resolve_share_dir)"
+  if [[ -n $backend ]]; then
+    export OMARCHY_TASKBAR_BACKEND="$backend"
+  fi
+  exec quickshell -p "$share_dir/StandaloneShell.qml"
+}
+
+cmd_ipc() {
+  local verb="$1"
+  local plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$PLUGIN_ID"
+  if [[ "$verb" == "toggle" ]] && command -v omarchy-shell >/dev/null 2>&1 && [[ -f "$plugin_dir/manifest.json" ]] && pgrep -u "$UID" -x omarchy-shell >/dev/null 2>&1; then
+    exec omarchy-shell shell toggle "$PLUGIN_ID"
+  fi
+  command -v quickshell >/dev/null 2>&1 || {
+    echo "omarchy-taskbar: quickshell is not installed or not in PATH" >&2
+    exit 1
+  }
+  local share_dir
+  share_dir="$(resolve_share_dir)"
+  exec quickshell -p "$share_dir/StandaloneShell.qml" ipc call taskview "$verb"
+}
+
+cmd_install_plugin() {
+  local dest="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$PLUGIN_ID"
+  while (( $# > 0 )); do
+    case "$1" in
+      --dest)
+        [[ $# -ge 2 ]] || { echo "omarchy-taskbar: --dest requires a path" >&2; exit 2; }
+        dest="$2"
+        shift 2
+        ;;
+      --dest=*)
+        dest="${1#*=}"
+        shift
+        ;;
+      *)
+        echo "omarchy-taskbar: unknown option '$1'" >&2
+        exit 2
+        ;;
+    esac
+  done
+
+  local share_dir
+  share_dir="$(resolve_share_dir)"
+  local stage
+  stage="$(mktemp -d "${TMPDIR:-/tmp}/omarchy-taskbar-install.XXXXXX")"
+  trap 'rm -rf "$stage"' EXIT
+
+  mkdir -p "$stage/scripts"
+  local f
+  for f in "$share_dir"/*.qml "$share_dir"/*.js "$share_dir/manifest.json" "$share_dir/LICENSE" "$share_dir/README.md"; do
+    [[ -f $f ]] || continue
+    install -m 0644 "$f" "$stage/$(basename -- "$f")"
+  done
+  for f in "$share_dir"/scripts/*.sh; do
+    [[ -f $f ]] || continue
+    install -m 0755 "$f" "$stage/scripts/$(basename -- "$f")"
+  done
+
+  mkdir -p "$(dirname -- "$dest")"
+  rm -rf "$dest"
+  mv "$stage" "$dest"
+  trap - EXIT
+
+  if command -v omarchy >/dev/null 2>&1; then
+    omarchy plugin validate "$dest"
+  fi
+  echo "Installed $PLUGIN_ID to $dest"
+}
+
+cmd_doctor() {
+  local backend
+  backend="$(detect_compositor)"
+  echo "omarchy-taskbar version: $VERSION"
+  echo "Detected compositor backend: $backend (OMARCHY_TASKBAR_BACKEND=${OMARCHY_TASKBAR_BACKEND:-unset})"
+  if command -v quickshell >/dev/null 2>&1; then
+    echo "Quickshell: $(quickshell --version 2>&1 || true)"
+  else
+    echo "Quickshell: NOT FOUND"
+  fi
+  local plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$PLUGIN_ID"
+  if [[ -f "$plugin_dir/manifest.json" ]]; then
+    echo "Omarchy plugin: installed ($plugin_dir)"
+  else
+    echo "Omarchy plugin: not installed in $plugin_dir (standalone mode available via 'omarchy-taskbar run')"
+  fi
+}
+
+subcmd="${1:-run}"
+case "$subcmd" in
+  -h|--help|help)
+    usage
+    ;;
+  -v|--version|version)
+    echo "$VERSION"
+    ;;
+  run)
+    shift || true
+    cmd_run "$@"
+    ;;
+  toggle|open|close)
+    cmd_ipc "$subcmd"
+    ;;
+  install-plugin)
+    shift
+    cmd_install_plugin "$@"
+    ;;
+  doctor)
+    cmd_doctor
+    ;;
+  --backend|--backend=*)
+    cmd_run "$@"
+    ;;
+  *)
+    echo "omarchy-taskbar: unknown command '$subcmd'" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

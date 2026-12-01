@@ -11,6 +11,7 @@ PopupCard {
   property var item: null
   property string appName: ""
   property bool hasEntry: false
+  property bool canMinimize: true
   property bool canMoveLeft: false
   property bool canMoveRight: false
   property var workspaceSlots: []
@@ -106,7 +107,7 @@ PopupCard {
     }
 
     MenuRow {
-      visible: menu.hasCurrentWindows
+      visible: menu.hasCurrentWindows && menu.canMinimize
       text: menu.singleAllMinimized ? "Restore" : "Minimize"
       onTriggered: menu.minimizeOrRestoreRequested()
     }

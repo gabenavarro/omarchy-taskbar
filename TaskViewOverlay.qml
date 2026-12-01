@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Effects
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
@@ -19,7 +18,8 @@ Item {
   property var manifest: null
   property string omarchyPath: Quickshell.env("OMARCHY_PATH")
   property bool opened: false
-  property string activeMonitorName: ""
+
+  signal refreshRequested()
 
   readonly property string configPath: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")) + "/omarchy/taskbar.json"
   property var configPinnedKeys: []
@@ -199,17 +199,13 @@ Item {
   }
 
   function open(payloadJson) {
-    var focused = Hyprland.focusedMonitor
-    root.activeMonitorName = focused ? String(focused.name || "") : ""
     if (root.snapshotCacheDir && !root.cacheDirReady) {
       Util.execArgv(["mkdir", "-p", root.snapshotCacheDir])
       root.cacheDirReady = true
     }
     wallpaperAccent.refresh(false)
     configFile.reload()
-    Hyprland.refreshMonitors()
-    Hyprland.refreshWorkspaces()
-    Hyprland.refreshToplevels()
+    root.refreshRequested()
     root.opened = true
   }
 
@@ -235,13 +231,7 @@ Item {
       required property var modelData
 
       readonly property string monitorName: modelData ? String(modelData.name || "") : ""
-      readonly property var targetMonitor: {
-        var monitors = Hyprland.monitors.values || []
-        for (var i = 0; i < monitors.length; i++) {
-          if (modelData && monitors[i].name === modelData.name) return monitors[i]
-        }
-        return null
-      }
+      readonly property var targetMonitor: backend.monitor
       readonly property real monitorX: targetMonitor ? Number(targetMonitor.x || 0) : 0
       readonly property real monitorY: targetMonitor ? Number(targetMonitor.y || 0) : 0
       readonly property real monitorW: modelData ? Number(modelData.width || 1920) : 1920
@@ -269,21 +259,22 @@ Item {
         : 0
 
       readonly property bool activeMatchesAnyScreen: {
-        if (!root.activeMonitorName) return false
+        var focused = backend.focusedMonitorName
+        if (!focused) return false
         var screens = Quickshell.screens
         for (var i = 0; i < screens.length; i++) {
-          if (String(screens[i].name || "") === root.activeMonitorName) return true
+          if (String(screens[i].name || "") === focused) return true
         }
         return false
       }
 
       readonly property bool isPrimaryInput: activeMatchesAnyScreen
-        ? (monitorName === root.activeMonitorName)
+        ? (monitorName === backend.focusedMonitorName)
         : (Quickshell.screens.length > 0 && Quickshell.screens[0] === modelData)
 
       readonly property bool contentReady: root.opened && backingWindowVisible && !!modelData
         && width === expectedWidth && height === expectedHeight
-        && !!targetMonitor && Math.round(devicePixelRatio * 120) === Math.round(targetMonitor.scale * 120)
+        && !!targetMonitor && (!(Number(targetMonitor.scale) > 0) || Math.round(devicePixelRatio * 120) === Math.round(targetMonitor.scale * 120))
       property bool contentRevealed: false
 
       onContentReadyChanged: {
@@ -295,7 +286,7 @@ Item {
         }
       }
 
-      onDevicePixelRatioChanged: if (root.opened) Hyprland.refreshMonitors()
+      onDevicePixelRatioChanged: if (root.opened) backend.refreshAll()
 
       visible: root.opened && !!modelData && !!targetMonitor
       screen: modelData
@@ -312,7 +303,7 @@ Item {
       WlrLayershell.layer: WlrLayer.Overlay
       WlrLayershell.keyboardFocus: (root.opened && isPrimaryInput) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-      HyprlandBackend {
+      CompositorBackend {
         id: backend
         screen: surface.modelData
         captureBaseOpacity: false
@@ -468,7 +459,7 @@ Item {
       }
 
       function performWorkspaceReorder(fromIdx, toIdx) {
-        if (backend.reordering) return
+        if (backend.capabilities.workspaceReorder !== true || backend.reordering) return
         var ownIds = ownBlockWorkspaces.map(function(ws) { return ws.id })
         var plan = TaskViewModel.computeWorkspaceReorderPlan(ownIds, fromIdx, toIdx)
         if (!plan.changed) return
@@ -476,7 +467,7 @@ Item {
         if (plan.mapping[selectedWorkspaceId] !== undefined) {
           selectedWorkspaceId = plan.mapping[selectedWorkspaceId]
         }
-        backend.reorderWorkspaces(plan.pairs)
+        backend.reorderWorkspaces(plan.pairs, ownIds[fromIdx], toIdx)
       }
 
       function modeGlyph(mode) {
@@ -553,6 +544,9 @@ Item {
 
       Connections {
         target: root
+        function onRefreshRequested() {
+          backend.refreshAll()
+        }
         function onOpenedChanged() {
           if (root.opened) {
             surface.clearDrag()
@@ -700,10 +694,12 @@ Item {
 
             if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)
                 && (event.key === Qt.Key_Left || event.key === Qt.Key_Right)) {
-              var ownIdx = surface.ownBlockIndexOf(surface.effectiveSelectedWorkspaceId)
-              var delta = event.key === Qt.Key_Left ? -1 : 1
-              if (ownIdx >= 0 && ownIdx + delta >= 0 && ownIdx + delta < surface.ownBlockWorkspaces.length) {
-                surface.performWorkspaceReorder(ownIdx, ownIdx + delta)
+              if (backend.capabilities.workspaceReorder === true) {
+                var ownIdx = surface.ownBlockIndexOf(surface.effectiveSelectedWorkspaceId)
+                var delta = event.key === Qt.Key_Left ? -1 : 1
+                if (ownIdx >= 0 && ownIdx + delta >= 0 && ownIdx + delta < surface.ownBlockWorkspaces.length) {
+                  surface.performWorkspaceReorder(ownIdx, ownIdx + delta)
+                }
               }
               event.accepted = true
               return
@@ -763,7 +759,7 @@ Item {
               return
             }
 
-            if (event.key === Qt.Key_N || event.key === Qt.Key_Plus) {
+            if ((event.key === Qt.Key_N || event.key === Qt.Key_Plus) && backend.capabilities.workspaces === true) {
               if (surface.nextFreeWsId >= 1) {
                 surface.jumpToWorkspaceAndClose(surface.nextFreeWsId)
               }
@@ -771,7 +767,7 @@ Item {
               return
             }
 
-            if (event.key >= Qt.Key_0 && event.key <= Qt.Key_9 && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier))) {
+            if (backend.capabilities.workspaces === true && event.key >= Qt.Key_0 && event.key <= Qt.Key_9 && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier))) {
               var slot = event.key === Qt.Key_0 ? 10 : (event.key - Qt.Key_0)
               var targetId = backend.block * backend.slotsPerMonitor + slot
               var existsInStrip = false
@@ -1009,6 +1005,7 @@ Item {
                             spacing: Style.space(5)
 
                             Text {
+                              visible: backend.capabilities.workspaceModes === true
                               anchors.verticalCenter: parent.verticalCenter
                               textFormat: Text.PlainText
                               text: surface.modeGlyph(wsCardDelegate.wsMode)
@@ -1232,7 +1229,7 @@ Item {
                       }
                       onPositionChanged: function(mouse) {
                         if (!(mouse.buttons & Qt.LeftButton)) return
-                        if (wsCardDelegate.wsData.isGuest || surface.ownBlockWorkspaces.length < 2 || surface.renamingWorkspaceId >= 1) return
+                        if (backend.capabilities.workspaceReorder !== true || wsCardDelegate.wsData.isGuest || surface.ownBlockWorkspaces.length < 2 || surface.renamingWorkspaceId >= 1) return
                         var mapped = mapToItem(overlayContent, mouse.x, mouse.y)
                         var dist = Math.hypot(mapped.x - pressX, mapped.y - pressY)
                         if (didWsDrag || dist > 10) {
@@ -1287,7 +1284,7 @@ Item {
                 // "+ New" workspace card & drop target
                 Item {
                   id: newWorkspaceCard
-                  visible: surface.nextFreeWsId >= 1
+                  visible: backend.capabilities.workspaces === true && surface.nextFreeWsId >= 1
                   width: Style.space(112)
                   height: Style.space(102)
 
@@ -1561,6 +1558,7 @@ Item {
                           }
                         }
                         onPositionChanged: function(mouse) {
+                          if (backend.capabilities.moveToWorkspace !== true) return
                           if (!(mouse.buttons & Qt.LeftButton) || !winCard.win) return
                           var mapped = mapToItem(overlayContent, mouse.x, mouse.y)
                           var dist = Math.hypot(mapped.x - pressX, mapped.y - pressY)
@@ -1926,7 +1924,15 @@ Item {
             Text {
               anchors.centerIn: parent
               textFormat: Text.PlainText
-              text: "Arrows/hjkl: Select · Tab: Workspaces · Drag: Move/Reorder · F2/Dbl-Click: Rename · Enter: Focus · Del: Close · Esc: Exit"
+              text: {
+                if (backend.capabilities.workspaces !== true) {
+                  return "Arrows/hjkl: Select · Enter: Focus · Del: Close · Esc: Exit"
+                }
+                if (backend.capabilities.workspaceReorder === true) {
+                  return "Arrows/hjkl: Select · Tab: Workspaces · Drag: Move/Reorder · F2/Dbl-Click: Rename · Enter: Focus · Del: Close · Esc: Exit"
+                }
+                return "Arrows/hjkl: Select · Tab: Workspaces · Drag: Move Window · F2/Dbl-Click: Rename · Enter: Focus · Del: Close · Esc: Exit"
+              }
               color: Util.alpha(Commons.Color.popups.text, 0.62)
               font.family: Style.font.family
               font.pixelSize: Style.font.caption

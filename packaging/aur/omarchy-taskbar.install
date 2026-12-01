@@ -1,0 +1,13 @@
+post_install() {
+  cat <<'EOF'
+==> omarchy-taskbar installed.
+    - Omarchy users: run `omarchy-taskbar install-plugin` (or add via `omarchy plugin add`)
+      and enable `gabenavarro.taskbar` in `~/.config/omarchy/shell.json`.
+    - Standalone Wayland users (Niri / Sway / Hyprland / wlroots):
+      launch with `omarchy-taskbar run` and toggle Task View with `omarchy-taskbar toggle`.
+EOF
+}
+
+post_upgrade() {
+  post_install
+}

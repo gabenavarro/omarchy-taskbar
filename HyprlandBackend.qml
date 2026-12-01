@@ -2,12 +2,11 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
-import qs.Commons
 import "TaskbarModel.js" as TaskbarModel
+import "CompositorAdapter.js" as CompositorAdapter
 
-// Hyprland + Omarchy compositor adapter. Keeps compositor-specific IPC,
-// workspace block numbering, and layout-mode lookups isolated from UI code so
-// additional Wayland backends (Niri, Sway) can implement the same interface.
+// Hyprland + Omarchy compositor adapter implementing the CompositorBackend
+// contract.
 Item {
   id: root
   visible: false
@@ -18,15 +17,23 @@ Item {
 
   signal reorderFinished(bool ok)
 
+  readonly property string backendName: "hyprland"
+  readonly property var capabilities: CompositorAdapter.defaultCapabilities("hyprland")
+
   readonly property string reorderScriptPath: decodeURIComponent(
     String(Qt.resolvedUrl("scripts/reorder-workspaces.sh")).replace(/^file:\/\//, "")
   )
 
   readonly property var monitor: screen ? Hyprland.monitorFor(screen) : Hyprland.focusedMonitor
+  readonly property string focusedMonitorName: Hyprland.focusedMonitor ? String(Hyprland.focusedMonitor.name || "") : ""
   readonly property string monitorName: monitor ? String(monitor.name || "") : ""
   readonly property var activeWorkspace: monitor && monitor.activeWorkspace ? monitor.activeWorkspace : null
   readonly property int activeWorkspaceId: activeWorkspace ? activeWorkspace.id : -1
   readonly property int slotsPerMonitor: 10
+
+  AppResolver {
+    id: appResolver
+  }
 
   // Connector -> block index from Omarchy's monitor-workspaces state file.
   property var blocks: ({})
@@ -189,54 +196,22 @@ Item {
     }
   }
 
-  // Entries that can claim a terminal app's window (Omarchy TUI --app-id= or
-  // org.omarchy.<cmd>).
-  readonly property var terminalEntries: {
-    var values = DesktopEntries.applications.values || []
-    var out = []
-    for (var i = 0; i < values.length; i++) {
-      var entry = values[i]
-      if (!entry) continue
-      if (entry.runInTerminal || String(entry.execString || "").indexOf("--app-id=") >= 0) {
-        out.push({
-          id: entry.id,
-          execString: entry.execString,
-          command: entry.command,
-          runInTerminal: entry.runInTerminal
-        })
-      }
-    }
-    return out
-  }
+  readonly property var terminalEntries: appResolver.terminalEntries
 
   function entryForAppId(appId) {
-    if (!appId) return null
-    var entry = DesktopEntries.heuristicLookup(appId)
-    if (entry) return entry
-    var id = TaskbarModel.claimingEntryId(appId, root.terminalEntries)
-    return id ? DesktopEntries.byId(id) : null
+    return appResolver.entryForAppId(appId)
   }
 
   function entryById(id) {
-    var normalized = TaskbarModel.normalizeId(id)
-    return normalized ? DesktopEntries.byId(normalized) : null
+    return appResolver.entryById(id)
   }
 
   function iconForKey(key) {
-    var entry = entryById(key)
-    var icon = entry && entry.icon ? String(entry.icon) : String(key || "")
-    if (!icon) return Quickshell.iconPath("application-x-executable", true)
-    if (icon.indexOf("file://") === 0 || icon.indexOf("image://") === 0) return icon
-    if (icon.charAt(0) === "/") return Util.fileUrl(icon)
-    var themed = Quickshell.iconPath(icon, true)
-    if (themed && themed.length > 0) return themed
-    return Quickshell.iconPath("application-x-executable", true)
+    return appResolver.iconForKey(key)
   }
 
   function nameForKey(key) {
-    var entry = entryById(key)
-    if (entry && entry.name) return String(entry.name)
-    return String(key || "")
+    return appResolver.nameForKey(key)
   }
 
   function validAddress(address) {
@@ -309,7 +284,7 @@ Item {
     }
   }
 
-  function reorderWorkspaces(pairs) {
+  function reorderWorkspaces(pairs, fromWsId, toSlotIndex) {
     if (root.reordering || reorderProc.running) return false
     var list = toList(pairs)
     var validPairs = []
@@ -544,17 +519,7 @@ Item {
   }
 
   function launchEntry(entry) {
-    if (!entry || !entry.id) return
-    if (entry.runInTerminal) {
-      var cmd = (entry.command || []).filter(function(word) {
-        return !/^%[a-zA-Z]$/.test(String(word))
-      })
-      if (cmd.length > 0) {
-        Util.execArgv(["omarchy-launch-tui"].concat(cmd))
-        return
-      }
-    }
-    Util.execArgv(["uwsm-app", "--", "gtk-launch", String(entry.id) + ".desktop"])
+    appResolver.launchEntry(entry)
   }
 
   // ---------------------------------------------------------------- Aero Peek

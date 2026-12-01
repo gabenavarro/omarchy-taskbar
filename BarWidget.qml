@@ -1,6 +1,5 @@
 import QtQuick
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
@@ -11,6 +10,7 @@ BarWidget {
   id: root
 
   readonly property string role: String(setting("role", "apps"))
+  readonly property string preferredBackend: String(setting("backend", "auto") || "auto")
   readonly property bool isTaskViewRole: role === "taskview"
   readonly property bool taskViewOpen: isTaskViewRole && root.bar && root.bar.shell
     && typeof root.bar.shell.isPluginOpen === "function"
@@ -137,10 +137,11 @@ BarWidget {
     onFileChanged: reload()
   }
 
-  HyprlandBackend {
+  CompositorBackend {
     id: backend
     screen: root.QsWindow.window ? root.QsWindow.window.screen : null
     captureBaseOpacity: !root.isTaskViewRole
+    preferredBackend: root.preferredBackend
   }
 
   function toggleTaskView() {
@@ -263,9 +264,9 @@ BarWidget {
       closeHoverPreview(false)
       var onlyWin = item.windows[0]
       if (onlyWin.activated && !onlyWin.minimized) {
-        // On floating workspaces, clicking the focused icon minimizes it;
-        // on tiled workspaces, keep focus to avoid unexpected tile reflows.
-        if (backend.activeWorkspaceFloating) {
+        // On floating workspaces (when supported by backend), clicking the focused
+        // icon minimizes it; on tiled workspaces, keep focus to avoid unexpected tile reflows.
+        if (backend.activeWorkspaceFloating && backend.capabilities.minimize !== false) {
           backend.minimizeWindow(onlyWin, backend.activeWorkspaceId)
         }
         return
@@ -421,7 +422,7 @@ BarWidget {
       else if (root.hoverShown) hoverCloseTimer.restart()
     }
     onWindowPeekChanged: function(win) {
-      if (!root.enableAeroPeek) return
+      if (!root.enableAeroPeek || backend.capabilities.aeroPeek !== true) return
       if (win) backend.startPeek(win)
       else backend.endPeek(false)
     }
@@ -439,7 +440,7 @@ BarWidget {
   PeekOverlay {
     targetScreen: root.windowScreen
     monitor: backend.monitor
-    peekWindow: (!root.isTaskViewRole && root.enableAeroPeek) ? backend.peekWindow : null
+    peekWindow: (!root.isTaskViewRole && root.enableAeroPeek && backend.capabilities.aeroPeek === true) ? backend.peekWindow : null
     accentColor: root.effectiveAccentColor
     activeWorkspaceId: backend.activeWorkspaceId
   }
@@ -453,6 +454,7 @@ BarWidget {
     item: root.menuItem
     appName: root.menuItem ? backend.nameForKey(root.menuItem.key) : ""
     hasEntry: !!root.menuItem && !!backend.entryById(root.menuItem.key)
+    canMinimize: backend.capabilities.minimize !== false
     canMoveLeft: !!root.menuItem && root.pinnedKeys.indexOf(root.menuItem.key) > 0
     canMoveRight: !!root.menuItem && root.pinnedKeys.indexOf(root.menuItem.key) >= 0
       && root.pinnedKeys.indexOf(root.menuItem.key) < root.pinnedKeys.length - 1
