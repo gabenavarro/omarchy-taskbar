@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const model = require('../TaskViewModel.js');
+const model = require('../../src/models/TaskViewModel.js');
 
 test('windowsForWorkspace matches live and minimizedFrom windows in deterministic priority order', () => {
   const all = [

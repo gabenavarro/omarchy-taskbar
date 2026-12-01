@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
-import "TaskbarModel.js" as TaskbarModel
+import "../models/TaskbarModel.js" as TaskbarModel
 
 // Extracts a vibrant, legible accent color from the active desktop wallpaper
 // (~/.local/state/omarchy/current/background) with theme-accent fallback.

@@ -2,8 +2,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
-import "TaskbarModel.js" as TaskbarModel
-import "CompositorAdapter.js" as CompositorAdapter
+import "../models/TaskbarModel.js" as TaskbarModel
+import "../models/CompositorAdapter.js" as CompositorAdapter
 
 // Hyprland + Omarchy compositor adapter implementing the CompositorBackend
 // contract.
@@ -21,7 +21,7 @@ Item {
   readonly property var capabilities: CompositorAdapter.defaultCapabilities("hyprland")
 
   readonly property string reorderScriptPath: decodeURIComponent(
-    String(Qt.resolvedUrl("scripts/reorder-workspaces.sh")).replace(/^file:\/\//, "")
+    String(Qt.resolvedUrl("../../scripts/reorder-workspaces.sh")).replace(/^file:\/\//, "")
   )
 
   readonly property var monitor: screen ? Hyprland.monitorFor(screen) : Hyprland.focusedMonitor
@@ -231,24 +231,13 @@ Item {
     return /^[A-Za-z0-9._-]+$/.test(clean) ? clean : ""
   }
 
-  function toList(value) {
-    if (!value) return []
-    if (Array.isArray(value)) return value
-    if (typeof value.length === "number" && value.length >= 0) {
-      var out = []
-      for (var i = 0; i < value.length; i++) out.push(value[i])
-      return out
-    }
-    return []
-  }
-
   function dispatch(luaExpr, rawExpr) {
     var expr = Hyprland.usingLua ? luaExpr : rawExpr
     if (expr) Hyprland.dispatch(expr)
   }
 
   function ensureModesForWorkspaces(ids) {
-    var list = toList(ids)
+    var list = CompositorAdapter.toArray(ids)
     for (var i = 0; i < list.length; i++) {
       var ws = validWorkspaceId(list[i])
       if (ws >= 1) readMode(ws, false)
@@ -286,7 +275,7 @@ Item {
 
   function reorderWorkspaces(pairs, fromWsId, toSlotIndex) {
     if (root.reordering || reorderProc.running) return false
-    var list = toList(pairs)
+    var list = CompositorAdapter.toArray(pairs)
     var validPairs = []
     for (var i = 0; i < list.length; i++) {
       var p = String(list[i] || "").trim()
@@ -318,15 +307,15 @@ Item {
       var wsId = ws ? ws.id : -1
       var wsName = ws ? String(ws.name || "") : ""
       var ipc = ht.lastIpcObject || ({})
-      var tags = toList(ipc.tags)
+      var tags = CompositorAdapter.toArray(ipc.tags)
       var minimized = !!ws && TaskbarModel.isMinimizedWorkspace(wsName)
       var minimizedFrom = minimized ? TaskbarModel.minimizedFromWorkspace(tags) : -1
       var hasFloatingTag = tags.indexOf("omarchy-floating-workspace") >= 0
       var hasTransparentTag = tags.indexOf("transparent-window") >= 0 || tags.indexOf("transparent-window*") >= 0
       var title = String(wayland.title || ht.title || (entry ? entry.name : wayland.appId) || "")
-      var atRaw = toList(ipc.at)
+      var atRaw = CompositorAdapter.toArray(ipc.at)
       var at = atRaw.length >= 2 ? atRaw : [0, 0]
-      var sizeRaw = toList(ipc.size)
+      var sizeRaw = CompositorAdapter.toArray(ipc.size)
       var size = sizeRaw.length >= 2 ? sizeRaw : [0, 0]
 
       out.push({
@@ -416,7 +405,7 @@ Item {
   }
 
   function clearMinimizedTags(address, tags) {
-    var list = toList(tags)
+    var list = CompositorAdapter.toArray(tags)
     for (var i = 0; i < list.length; i++) {
       var tag = String(list[i] || "")
       if (tag.indexOf(TaskbarModel.MINIMIZED_TAG_PREFIX) === 0 && /^omarchy-minimized-from-[0-9]+$/.test(tag)) {

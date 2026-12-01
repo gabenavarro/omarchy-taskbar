@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const repoDir = path.resolve(import.meta.dirname, '..');
+const repoDir = path.resolve(import.meta.dirname, '../..');
 
 function findSymlinks(dir) {
   const hits = [];
@@ -31,22 +31,26 @@ test('Makefile install stages clean executable artifacts with zero symlinks and 
     const shareDir = path.join(destDir, 'usr/share/omarchy-taskbar');
     const expectedFiles = [
       'manifest.json',
-      'AppResolver.qml',
-      'CompositorBackend.qml',
-      'CompositorAdapter.js',
-      'HyprlandBackend.qml',
-      'NiriBackend.qml',
-      'SwayBackend.qml',
-      'WaylandBackend.qml',
-      'StandaloneShell.qml',
-      'BarWidget.qml',
-      'TaskViewOverlay.qml',
+      'src/backends/AppResolver.qml',
+      'src/backends/CompositorBackend.qml',
+      'src/models/CompositorAdapter.js',
+      'src/backends/HyprlandBackend.qml',
+      'src/backends/NiriBackend.qml',
+      'src/backends/SwayBackend.qml',
+      'src/backends/WaylandBackend.qml',
+      'src/standalone/StandaloneShell.qml',
+      'src/ui/BarWidget.qml',
+      'src/ui/TaskViewOverlay.qml',
       'scripts/reorder-workspaces.sh'
     ];
 
     for (const rel of expectedFiles) {
       assert.ok(fs.existsSync(path.join(shareDir, rel)), `Missing staged file: ${rel}`);
     }
+    assert.ok(!fs.existsSync(path.join(shareDir, 'docs')), 'docs must not be installed into share dir');
+    assert.ok(!fs.existsSync(path.join(shareDir, 'tests')), 'tests must not be installed into share dir');
+    assert.ok(!fs.existsSync(path.join(shareDir, 'packaging')), 'packaging must not be installed into share dir');
+
     assert.ok((fs.statSync(binPath).mode & 0o111) !== 0, 'omarchy-taskbar CLI must be executable');
     assert.ok(
       (fs.statSync(path.join(shareDir, 'scripts/reorder-workspaces.sh')).mode & 0o111) !== 0,
@@ -62,7 +66,7 @@ test('Makefile install stages clean executable artifacts with zero symlinks and 
     assert.ok(fs.existsSync(path.join(pluginDest, 'manifest.json')));
     assert.deepEqual(findSymlinks(pluginDest), []);
 
-    const doctorOut = execFileSync(path.join(repoDir, 'scripts/omarchy-taskbar'), ['doctor'], {
+    const doctorOut = execFileSync(path.join(repoDir, 'bin/omarchy-taskbar'), ['doctor'], {
       env: { ...process.env, OMARCHY_TASKBAR_BACKEND: 'niri' },
       encoding: 'utf8'
     });

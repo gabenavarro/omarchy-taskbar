@@ -2,8 +2,10 @@ import QtQuick
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "TaskbarModel.js" as TaskbarModel
+import "../models/TaskbarModel.js" as TaskbarModel
 
+// Right-click taskbar context menu (pinning, workspace moves, accent mode,
+// minimize/restore, and batch close).
 PopupCard {
   id: menu
 

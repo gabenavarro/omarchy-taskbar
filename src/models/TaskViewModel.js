@@ -812,6 +812,7 @@ function pruneSnapshotCache(cacheMap, liveAddresses, maxEntries) {
 
 if (typeof module !== "undefined") {
   module.exports = {
+    toArray: toArray,
     blockOf: blockOf,
     slotOf: slotOf,
     windowsForWorkspace: windowsForWorkspace,

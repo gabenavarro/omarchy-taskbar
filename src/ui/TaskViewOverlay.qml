@@ -6,8 +6,9 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "TaskbarModel.js" as TaskbarModel
-import "TaskViewModel.js" as TaskViewModel
+import "../backends"
+import "../models/TaskbarModel.js" as TaskbarModel
+import "../models/TaskViewModel.js" as TaskViewModel
 
 // Fullscreen per-monitor Task View overlay ("overlay" entry point for
 // gabenavarro.taskbar). Summoned via the bar Task View button or Super+Tab.
@@ -173,7 +174,7 @@ Item {
   function pruneSnapshots(windows) {
     if (!root.snapshotCacheDir || !root.cacheDirReady) return
     var liveAddrs = []
-    var list = TaskViewModel.toArray ? TaskViewModel.toArray(windows) : (windows || [])
+    var list = TaskViewModel.toArray(windows)
     for (var i = 0; i < list.length; i++) {
       if (list[i] && list[i].address) liveAddrs.push(list[i].address)
     }

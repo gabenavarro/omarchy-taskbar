@@ -4,8 +4,11 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "TaskbarModel.js" as TaskbarModel
+import "../backends"
+import "../models/TaskbarModel.js" as TaskbarModel
 
+// Unified Omarchy bar widget ("apps" strip and "taskview" toggle launcher)
+// powered by CompositorBackend.
 BarWidget {
   id: root
 

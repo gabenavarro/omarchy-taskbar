@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
-import "CompositorAdapter.js" as CompositorAdapter
+import "../models/CompositorAdapter.js" as CompositorAdapter
 
 // Generic wlroots / ext-foreign-toplevel-list Wayland adapter implementing the
 // CompositorBackend contract without compositor-specific IPC.

@@ -2,9 +2,10 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
-import "TaskbarModel.js" as TaskbarModel
-import "TaskViewModel.js" as TaskViewModel
-import "CompositorAdapter.js" as CompositorAdapter
+import "../backends"
+import "../models/TaskbarModel.js" as TaskbarModel
+import "../models/TaskViewModel.js" as TaskViewModel
+import "../models/CompositorAdapter.js" as CompositorAdapter
 
 // Zero-Omarchy standalone Quickshell entry point for Hyprland, Niri, Sway,
 // and generic Wayland compositors (`quickshell -p StandaloneShell.qml`).

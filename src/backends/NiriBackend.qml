@@ -2,8 +2,8 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
-import "TaskbarModel.js" as TaskbarModel
-import "CompositorAdapter.js" as CompositorAdapter
+import "../models/TaskbarModel.js" as TaskbarModel
+import "../models/CompositorAdapter.js" as CompositorAdapter
 
 // Niri scrollable-tiling Wayland compositor adapter implementing the
 // CompositorBackend contract via `niri msg --json`.
