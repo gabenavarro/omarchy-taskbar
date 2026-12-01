@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "id": "gabenavarro.taskbar",
   "name": "Taskbar",
-  "version": "0.4.1",
+  "version": "1.0.0",
   "author": "Gabriel Navarro",
   "license": "MIT",
-  "description": "Windows 10-inspired slim unified taskbar and Task View overlay with virtual desktop isolation, live GPU previews, atomic workspace reordering, inline workspace renaming, and snapshot caching.",
+  "description": "Windows 10-inspired slim unified taskbar and Task View overlay across Hyprland, Niri, Sway, and generic Wayland compositors with live GPU previews, workspace management, and snapshot caching.",
   "kinds": ["bar-widget", "overlay"],
   "keepLoaded": true,
   "entryPoints": {
@@ -27,9 +27,18 @@
       "isolateWorkspaces": true,
       "accentMode": "wallpaper",
       "customAccentColor": "",
-      "enableAeroPeek": true
+      "enableAeroPeek": true,
+      "backend": "auto"
     },
     "schema": [
+      {
+        "key": "backend",
+        "type": "enum",
+        "label": "Compositor backend",
+        "options": ["auto", "hyprland", "niri", "sway", "wayland"],
+        "defaultValue": "auto",
+        "description": "Wayland compositor adapter (auto-detects Hyprland, Niri, Sway, or generic Wayland)."
+      },
       {
         "key": "role",
         "type": "enum",

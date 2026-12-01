@@ -1,0 +1,32 @@
+# Maintainer: Gabriel Navarro <gabenavarro@users.noreply.github.com>
+
+pkgname=omarchy-taskbar
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Windows 10-inspired slim taskbar & Task View for Omarchy, Hyprland, Niri, Sway, and Wayland"
+arch=('any')
+url="https://github.com/gabenavarro/omarchy-taskbar"
+license=('MIT')
+depends=('quickshell')
+makedepends=('nodejs')
+optdepends=(
+  'hyprland: full Omarchy/Hyprland backend with Aero Peek and atomic workspace reordering'
+  'niri: Niri scrollable-tiling backend via niri msg JSON IPC'
+  'sway: Sway/i3 IPC backend with scratchpad support'
+  'imagemagick: wallpaper-matched taskbar accent extraction'
+  'jq: Omarchy plugin validation and workspace reordering helper'
+)
+install=omarchy-taskbar.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  make test
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+  install -Dm0644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
