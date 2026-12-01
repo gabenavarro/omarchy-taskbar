@@ -60,7 +60,7 @@
           cp -r ${self} src
           chmod -R u+w src
           cd src
-          node --test tests/*.test.mjs
+          node --test tests/whitebox/*.test.mjs tests/blackbox/*.test.mjs
           touch "$out"
         '';
       });

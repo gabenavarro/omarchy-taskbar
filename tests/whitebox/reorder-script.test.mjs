@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const scriptPath = path.resolve(__dirname, '../scripts/reorder-workspaces.sh');
+const scriptPath = path.resolve(__dirname, '../../scripts/reorder-workspaces.sh');
 
 test('reorder-workspaces.sh --dry-run generates two-phase Lua for 2-cycle and 3-cycle permutations', () => {
   const out2 = execFileSync(scriptPath, ['--dry-run', '1:2', '2:1'], { encoding: 'utf8' });

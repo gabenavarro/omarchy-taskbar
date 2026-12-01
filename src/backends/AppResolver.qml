@@ -1,7 +1,7 @@
 import QtQuick
 import Quickshell
-import "TaskbarModel.js" as TaskbarModel
-import "CompositorAdapter.js" as CompositorAdapter
+import "../models/TaskbarModel.js" as TaskbarModel
+import "../models/CompositorAdapter.js" as CompositorAdapter
 
 // Shared desktop entry, icon, and app-launch resolver without any Omarchy
 // host-shell dependencies so every compositor adapter works both inside

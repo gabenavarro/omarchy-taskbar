@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const adapter = require('../CompositorAdapter.js');
+const adapter = require('../../src/models/CompositorAdapter.js');
 
 test('normalizeBackendName and detectCompositor honor override, env, and IPC signatures', () => {
   assert.equal(adapter.normalizeBackendName('I3'), 'sway');

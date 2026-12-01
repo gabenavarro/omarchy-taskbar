@@ -6,30 +6,40 @@ PLUGIN_ID := gabenavarro.taskbar
 SHARE_DIR := $(DESTDIR)$(PREFIX)/share/omarchy-taskbar
 BIN_DIR := $(DESTDIR)$(PREFIX)/bin
 
-QML_FILES := $(wildcard *.qml)
-JS_FILES := $(wildcard *.js)
+UI_QML := $(wildcard src/ui/*.qml)
+BACKEND_QML := $(wildcard src/backends/*.qml)
+MODEL_JS := $(wildcard src/models/*.js)
+STANDALONE_QML := $(wildcard src/standalone/*.qml)
 META_FILES := manifest.json LICENSE README.md
 
-.PHONY: all test validate install install-user-plugin uninstall dist
+.PHONY: all test test-whitebox test-blackbox validate install install-user-plugin uninstall dist
 
 all: test
 
-test:
-	node --test tests/*.test.mjs
+test-whitebox:
+	node --test tests/whitebox/*.test.mjs
+
+test-blackbox:
+	node --test tests/blackbox/*.test.mjs
+
+test: test-whitebox test-blackbox
 
 validate:
 	omarchy plugin validate .
 
 install:
-	install -d "$(SHARE_DIR)" "$(SHARE_DIR)/scripts" "$(BIN_DIR)"
-	for f in $(QML_FILES) $(JS_FILES) $(META_FILES); do \
-		[ -f "$$f" ] && install -m 0644 "$$f" "$(SHARE_DIR)/$$f"; \
+	install -d "$(SHARE_DIR)" "$(SHARE_DIR)/scripts" "$(SHARE_DIR)/src/ui" "$(SHARE_DIR)/src/backends" "$(SHARE_DIR)/src/models" "$(SHARE_DIR)/src/standalone" "$(BIN_DIR)"
+	for f in $(META_FILES); do \
+		install -m 0644 "$$f" "$(SHARE_DIR)/$$f"; \
+	done
+	for f in $(UI_QML) $(BACKEND_QML) $(MODEL_JS) $(STANDALONE_QML); do \
+		install -m 0644 "$$f" "$(SHARE_DIR)/$$f"; \
 	done
 	install -m 0755 scripts/reorder-workspaces.sh "$(SHARE_DIR)/scripts/reorder-workspaces.sh"
-	install -m 0755 scripts/omarchy-taskbar "$(BIN_DIR)/omarchy-taskbar"
+	install -m 0755 bin/omarchy-taskbar "$(BIN_DIR)/omarchy-taskbar"
 
 install-user-plugin:
-	./scripts/omarchy-taskbar install-plugin
+	./bin/omarchy-taskbar install-plugin
 
 uninstall:
 	rm -rf "$(SHARE_DIR)" "$(BIN_DIR)/omarchy-taskbar"

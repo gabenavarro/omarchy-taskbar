@@ -9,8 +9,8 @@
   "kinds": ["bar-widget", "overlay"],
   "keepLoaded": true,
   "entryPoints": {
-    "barWidget": "BarWidget.qml",
-    "overlay": "TaskViewOverlay.qml"
+    "barWidget": "src/ui/BarWidget.qml",
+    "overlay": "src/ui/TaskViewOverlay.qml"
   },
   "barWidget": {
     "displayName": "Taskbar",

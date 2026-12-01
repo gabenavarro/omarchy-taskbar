@@ -1,6 +1,6 @@
 import QtQuick
 import Quickshell
-import "CompositorAdapter.js" as CompositorAdapter
+import "../models/CompositorAdapter.js" as CompositorAdapter
 
 // Unified compositor backend facade. Detects the active Wayland compositor
 // (or honors preferredBackend / OMARCHY_TASKBAR_BACKEND) and instantiates only

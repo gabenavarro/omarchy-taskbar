@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const TaskbarModel = require("../TaskbarModel.js");
+const TaskbarModel = require("../../src/models/TaskbarModel.js");
 
 test("normalizeId strips .desktop suffix and trims whitespace", () => {
   assert.equal(TaskbarModel.normalizeId("  firefox.desktop "), "firefox");

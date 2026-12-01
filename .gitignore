@@ -3,3 +3,8 @@
 *~
 .DS_Store
 node_modules/
+.SRCINFO
+*.pkg.tar.*
+*.tar.gz
+*.rpm
+docs/assets/*.tmp.*

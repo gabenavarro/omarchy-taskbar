@@ -3,8 +3,10 @@ import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "TaskbarModel.js" as TaskbarModel
+import "../models/TaskbarModel.js" as TaskbarModel
 
+// Live GPU hover/click preview card strip (zero-copy DMA-BUF ScreencopyView)
+// with Aero Peek integration and inline close actions.
 PopupCard {
   id: card
 

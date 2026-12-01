@@ -3,7 +3,7 @@ import Quickshell
 import Quickshell.I3
 import Quickshell.Io
 import Quickshell.Wayland
-import "CompositorAdapter.js" as CompositorAdapter
+import "../models/CompositorAdapter.js" as CompositorAdapter
 
 // Sway / i3 compositor adapter implementing the CompositorBackend contract
 // using Quickshell.I3 for events/dispatch and `<ipcTool> -t get_tree` for
