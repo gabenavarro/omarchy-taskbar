@@ -628,6 +628,17 @@ function moveSpatialSelection(cards, currentIndex, direction) {
   return bestIndex
 }
 
+function computeHoverScale(cardWidth, cardHeight, maxOverhangPx, maxScale) {
+  var w = Number(cardWidth) || 0
+  var h = Number(cardHeight) || 0
+  var maxDim = Math.max(w, h)
+  var cap = maxScale === undefined ? 1.015 : Math.max(1.0, Number(maxScale) || 1.0)
+  if (!(maxDim > 0) || cap <= 1.0) return 1.0
+  var overhang = maxOverhangPx === undefined ? 6 : Math.max(0, Number(maxOverhangPx) || 0)
+  if (overhang <= 0) return 1.0
+  return Math.min(cap, 1.0 + (2.0 * overhang) / maxDim)
+}
+
 function cleanInlineLabel(value, maxLen) {
   var limit = typeof maxLen === "number" && maxLen > 0 ? Math.floor(maxLen) : 24
   var cleaned = String(value === undefined || value === null ? "" : value)
@@ -811,6 +822,7 @@ if (typeof module !== "undefined") {
     fitPreviewSize: fitPreviewSize,
     moveGridSelection: moveGridSelection,
     moveSpatialSelection: moveSpatialSelection,
+    computeHoverScale: computeHoverScale,
     stepWorkspaceIndex: stepWorkspaceIndex,
     hitTestDropTarget: hitTestDropTarget,
     computeWorkspaceCardWidth: computeWorkspaceCardWidth,
