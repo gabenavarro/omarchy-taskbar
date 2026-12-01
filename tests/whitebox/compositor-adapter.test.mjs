@@ -294,3 +294,112 @@ test('parseSwayTree extracts outputs, workspaces, floating/XWayland views, scrat
   assert.equal(adapter.buildSwayDispatch('focusWorkspace', { workspaceName: 'bad"; exec x' }), '');
   assert.equal(adapter.buildSwayDispatch('moveWindowToWorkspace', { conId: 101, workspaceNum: 3, follow: false }), '[con_id=101] move container to workspace number 3');
 });
+
+test('Niri incremental events update workspace activation, focus, and ignore unknown/invalid payloads', () => {
+  let state = adapter.createNiriState();
+  state = adapter.reduceNiriEvent(state, {
+    WorkspacesChanged: {
+      workspaces: [
+        { id: 10, idx: 1, output: 'DP-1', is_active: true, is_focused: true },
+        { id: 11, idx: 2, output: 'DP-1', is_active: false, is_focused: false },
+        { id: 20, idx: 1, output: 'DP-2', is_active: true, is_focused: false }
+      ]
+    }
+  });
+  state = adapter.reduceNiriEvent(state, {
+    WindowsChanged: {
+      windows: [
+        { id: 1, app_id: 'ghostty', title: 'One', workspace_id: 10, is_focused: true },
+        { id: 2, app_id: 'firefox', title: 'Two', workspace_id: 11, is_focused: false }
+      ]
+    }
+  });
+
+  // Switch active workspace on DP-2 without shifting seat focus
+  state = adapter.reduceNiriEvent(state, { WorkspaceActivated: { id: 20, focused: false } });
+  assert.equal(state.focusedOutput, 'DP-1');
+
+  // Switch active workspace on DP-1 with focus
+  state = adapter.reduceNiriEvent(state, { WorkspaceActivated: { id: 11, focused: true } });
+  assert.equal(state.workspaces.find((w) => w.id === 11).is_active, true);
+  assert.equal(state.workspaces.find((w) => w.id === 10).is_active, false);
+
+  state = adapter.reduceNiriEvent(state, { WorkspaceActiveWindowChanged: { workspace_id: 11, active_window_id: 2 } });
+  assert.equal(state.workspaces.find((w) => w.id === 11).active_window_id, 2);
+
+  state = adapter.reduceNiriEvent(state, { WindowFocusChanged: { id: null } });
+  assert.equal(state.windows.some((w) => w.is_focused), false);
+
+  // Unknown event is safely ignored
+  const unchanged = adapter.reduceNiriEvent(state, { KeyboardLayoutsChanged: {} });
+  assert.equal(unchanged.windows.length, 2);
+
+  // Command injection rejection on Niri actions
+  assert.deepEqual(adapter.buildNiriActionArgs('moveWindowToWorkspace', { windowId: -1, targetIndex: 2 }), []);
+  assert.deepEqual(adapter.buildNiriActionArgs('focusWorkspace', { workspaceIndex: 0 }), []);
+  assert.deepEqual(adapter.buildNiriActionArgs('unknownAction', { windowId: 1 }), []);
+});
+
+test('Sway deeply nested split containers, XWayland instance fallback, and injection defense work cleanly', () => {
+  const nestedTree = {
+    nodes: [
+      {
+        type: 'output',
+        name: '__i3',
+        nodes: [
+          {
+            type: 'workspace',
+            name: '__i3_scratch',
+            floating_nodes: [
+              { id: 700, type: 'floating_con', app_id: '', window_properties: { instance: 'legacy-term' }, rect: { x: 0, y: 0, width: 500, height: 400 } }
+            ]
+          }
+        ]
+      },
+      {
+        type: 'output',
+        name: 'HDMI-A-1',
+        focused: false,
+        current_workspace: '2',
+        rect: { x: 1920, y: 0, width: 1920, height: 1080 },
+        nodes: [
+          {
+            type: 'workspace',
+            num: 2,
+            name: '2',
+            visible: true,
+            nodes: [
+              {
+                type: 'con',
+                nodes: [
+                  {
+                    type: 'con',
+                    nodes: [
+                      { id: 201, type: 'con', app_id: 'foot', name: 'Nested', focused: true, rect: { x: 1920, y: 0, width: 960, height: 1080 } }
+                    ],
+                    floating_nodes: []
+                  }
+                ],
+                floating_nodes: []
+              }
+            ],
+            floating_nodes: []
+          }
+        ]
+      }
+    ]
+  };
+
+  const parsed = adapter.parseSwayTree(nestedTree, 'HDMI-A-1', {}, null, null);
+  assert.equal(parsed.activeWorkspaceId, 2);
+  const foot = parsed.windows.find((w) => w.conId === 201);
+  const scratch = parsed.windows.find((w) => w.conId === 700);
+  assert.equal(foot.workspaceId, 2);
+  assert.equal(scratch.appId, 'legacy-term');
+  assert.equal(scratch.minimized, true);
+  assert.equal(scratch.minimizedFrom, 2); // falls back to activeWorkspaceId
+
+  assert.equal(adapter.buildSwayDispatch('focusWorkspace', { workspaceName: 'a\\b' }), '');
+  assert.equal(adapter.buildSwayDispatch('focusWorkspace', { workspaceName: 'bad\nexec' }), '');
+  assert.equal(adapter.buildSwayDispatch('focusWindow', { conId: '201] kill; [con_id=1' }), '');
+});

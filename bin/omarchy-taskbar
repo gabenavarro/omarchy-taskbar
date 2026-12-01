@@ -7,27 +7,27 @@ PLUGIN_ID="gabenavarro.taskbar"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 
 resolve_share_dir() {
-  if [[ -n ${OMARCHY_TASKBAR_SHARE_DIR:-} && -f "$OMARCHY_TASKBAR_SHARE_DIR/src/standalone/StandaloneShell.qml" ]]; then
+  if [[ -n ${OMARCHY_TASKBAR_SHARE_DIR:-} && -f "$OMARCHY_TASKBAR_SHARE_DIR/src/StandaloneShell.qml" ]]; then
     printf '%s\n' "$OMARCHY_TASKBAR_SHARE_DIR"
     return 0
   fi
-  if [[ -f "$SCRIPT_DIR/../src/standalone/StandaloneShell.qml" ]]; then
+  if [[ -f "$SCRIPT_DIR/../src/StandaloneShell.qml" ]]; then
     (cd -- "$SCRIPT_DIR/.." && pwd -P)
     return 0
   fi
-  if [[ -f "$SCRIPT_DIR/../share/omarchy-taskbar/src/standalone/StandaloneShell.qml" ]]; then
+  if [[ -f "$SCRIPT_DIR/../share/omarchy-taskbar/src/StandaloneShell.qml" ]]; then
     (cd -- "$SCRIPT_DIR/../share/omarchy-taskbar" && pwd -P)
     return 0
   fi
-  if [[ -f "/usr/share/omarchy-taskbar/src/standalone/StandaloneShell.qml" ]]; then
+  if [[ -f "/usr/share/omarchy-taskbar/src/StandaloneShell.qml" ]]; then
     printf '%s\n' "/usr/share/omarchy-taskbar"
     return 0
   fi
-  if [[ -f "/usr/local/share/omarchy-taskbar/src/standalone/StandaloneShell.qml" ]]; then
+  if [[ -f "/usr/local/share/omarchy-taskbar/src/StandaloneShell.qml" ]]; then
     printf '%s\n' "/usr/local/share/omarchy-taskbar"
     return 0
   fi
-  echo "omarchy-taskbar: could not locate src/standalone/StandaloneShell.qml" >&2
+  echo "omarchy-taskbar: could not locate src/StandaloneShell.qml" >&2
   exit 1
 }
 
@@ -107,13 +107,13 @@ cmd_run() {
   if [[ -n $backend ]]; then
     export OMARCHY_TASKBAR_BACKEND="$backend"
   fi
-  exec quickshell -p "$share_dir/src/standalone/StandaloneShell.qml"
+  exec quickshell -p "$share_dir/src/StandaloneShell.qml"
 }
 
 cmd_ipc() {
   local verb="$1"
   local plugin_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/$PLUGIN_ID"
-  if [[ "$verb" == "toggle" ]] && command -v omarchy-shell >/dev/null 2>&1 && [[ -f "$plugin_dir/manifest.json" ]] && pgrep -u "$UID" -x omarchy-shell >/dev/null 2>&1; then
+  if [[ "$verb" == "toggle" ]] && command -v omarchy-shell >/dev/null 2>&1 && [[ -f "$plugin_dir/manifest.json" ]] && pgrep -u "$UID" -f "/usr/share/omarchy/shell" >/dev/null 2>&1; then
     exec omarchy-shell shell toggle "$PLUGIN_ID"
   fi
   command -v quickshell >/dev/null 2>&1 || {
@@ -122,7 +122,7 @@ cmd_ipc() {
   }
   local share_dir
   share_dir="$(resolve_share_dir)"
-  exec quickshell -p "$share_dir/src/standalone/StandaloneShell.qml" ipc call taskview "$verb"
+  exec quickshell -p "$share_dir/src/StandaloneShell.qml" ipc call taskview "$verb"
 }
 
 cmd_install_plugin() {
@@ -151,7 +151,7 @@ cmd_install_plugin() {
   stage="$(mktemp -d "${TMPDIR:-/tmp}/omarchy-taskbar-install.XXXXXX")"
   trap 'rm -rf "$stage"' EXIT
 
-  mkdir -p "$stage/scripts" "$stage/src/ui" "$stage/src/backends" "$stage/src/models" "$stage/src/standalone"
+  mkdir -p "$stage/scripts" "$stage/src/ui" "$stage/src/backends" "$stage/src/models"
   local f
   for f in "$share_dir/manifest.json" "$share_dir/LICENSE" "$share_dir/README.md"; do
     [[ -f $f ]] || continue
@@ -169,10 +169,9 @@ cmd_install_plugin() {
     [[ -f $f ]] || continue
     install -m 0644 "$f" "$stage/src/models/$(basename -- "$f")"
   done
-  for f in "$share_dir"/src/standalone/*.qml; do
-    [[ -f $f ]] || continue
-    install -m 0644 "$f" "$stage/src/standalone/$(basename -- "$f")"
-  done
+  if [[ -f "$share_dir/src/StandaloneShell.qml" ]]; then
+    install -m 0644 "$share_dir/src/StandaloneShell.qml" "$stage/src/StandaloneShell.qml"
+  fi
   if [[ -f "$share_dir/scripts/reorder-workspaces.sh" ]]; then
     install -m 0755 "$share_dir/scripts/reorder-workspaces.sh" "$stage/scripts/reorder-workspaces.sh"
   fi

@@ -9,7 +9,7 @@ BIN_DIR := $(DESTDIR)$(PREFIX)/bin
 UI_QML := $(wildcard src/ui/*.qml)
 BACKEND_QML := $(wildcard src/backends/*.qml)
 MODEL_JS := $(wildcard src/models/*.js)
-STANDALONE_QML := $(wildcard src/standalone/*.qml)
+STANDALONE_QML := src/StandaloneShell.qml
 META_FILES := manifest.json LICENSE README.md
 
 .PHONY: all test test-whitebox test-blackbox validate install install-user-plugin uninstall dist
@@ -28,7 +28,7 @@ validate:
 	omarchy plugin validate .
 
 install:
-	install -d "$(SHARE_DIR)" "$(SHARE_DIR)/scripts" "$(SHARE_DIR)/src/ui" "$(SHARE_DIR)/src/backends" "$(SHARE_DIR)/src/models" "$(SHARE_DIR)/src/standalone" "$(BIN_DIR)"
+	install -d "$(SHARE_DIR)" "$(SHARE_DIR)/scripts" "$(SHARE_DIR)/src/ui" "$(SHARE_DIR)/src/backends" "$(SHARE_DIR)/src/models" "$(BIN_DIR)"
 	for f in $(META_FILES); do \
 		install -m 0644 "$$f" "$(SHARE_DIR)/$$f"; \
 	done

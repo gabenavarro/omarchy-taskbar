@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify zero symlinks
+        run: test -z "$(find . -name .git -prune -o -type l -print)"
+
+      - name: Validate manifest.json structure
+        run: |
+          jq -e '.schemaVersion == 1' manifest.json
+          jq -e '.entryPoints.barWidget and .entryPoints.overlay' manifest.json
+
+      - name: Run white-box test suite
+        run: make test-whitebox
+
+      - name: Run black-box test suite
+        run: make test-blackbox
