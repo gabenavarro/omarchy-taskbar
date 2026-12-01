@@ -408,3 +408,70 @@ test('computeHoverScale caps small cards and bounds per-side pixel overhang on l
   assert.equal(model.computeHoverScale(800, 600, 0, 1.015), 1.0);
   assert.equal(model.computeHoverScale(800, 600, 6, 1.0), 1.0);
 });
+
+test('masonry layout satisfies non-overlap, bounds, and hover overhang invariants across resolutions', () => {
+  const resolutions = [
+    { w: 1280, h: 720 },
+    { w: 1920, h: 1080 },
+    { w: 5120, h: 1440 }
+  ];
+  const sampleSizes = [
+    [2500, 1300], [640, 1000], [1200, 800], [3400, 900],
+    [900, 900], [1600, 900], [700, 1100], [1920, 1080],
+    [1100, 760], [1400, 1050], [800, 600], [2200, 1200]
+  ];
+  const gap = 32;
+
+  for (const res of resolutions) {
+    for (const count of [1, 2, 3, 5, 9, 12]) {
+      const windows = sampleSizes.slice(0, count).map((sz, i) => ({
+        address: `0x${(i + 1).toString(16)}`,
+        width: sz[0],
+        height: sz[1]
+      }));
+      const layout = model.computeMasonryLayout(windows, res.w, res.h, gap, 32, 16, 16);
+      assert.equal(layout.cards.length, count);
+
+      for (let i = 0; i < layout.cards.length; i++) {
+        const a = layout.cards[i];
+        assert.ok(a.x >= 0 && a.y >= 0, `Card ${i} negative origin at ${res.w}x${res.h}`);
+        assert.ok(a.x + a.width <= res.w + 1, `Card ${i} exceeds width at ${res.w}x${res.h}`);
+        assert.ok(a.y + a.height <= res.h + 1, `Card ${i} exceeds height at ${res.w}x${res.h}`);
+
+        const scaleA = model.computeHoverScale(a.width, a.height, 6, 1.015);
+        const overhangAX = (a.width * (scaleA - 1)) / 2;
+        const overhangAY = (a.height * (scaleA - 1)) / 2;
+        assert.ok(overhangAX * 2 < gap, 'Two scaled horizontally adjacent cards must leave clearance');
+        assert.ok(overhangAY * 2 < gap, 'Two scaled vertically adjacent cards must leave clearance');
+
+        for (let j = i + 1; j < layout.cards.length; j++) {
+          const b = layout.cards[j];
+          const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+          const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+          assert.ok(overlapX <= 0 || overlapY <= 0, `Cards ${i} and ${j} overlap at ${res.w}x${res.h}`);
+        }
+      }
+    }
+  }
+});
+
+test('multi-monitor guests, full-block allocation, reorder cycles, and snapshot path safety handle edge cases', () => {
+  // Full 10-slot block with occupied windows returns -1
+  const fullWs = Array.from({ length: 10 }, (_, i) => ({ id: i + 1, monitorName: 'DP-1' }));
+  const fullWins = Array.from({ length: 10 }, (_, i) => ({ address: `0x${(i + 1).toString(16)}`, workspaceId: i + 1, minimized: false }));
+  assert.equal(model.nextFreeWorkspaceId(fullWs, fullWins, 0, 10, 1), -1);
+
+  // Cyclic reorder from last to first with gap and across block 1
+  const planFirstLast = model.computeWorkspaceReorderPlan([11, 13, 15], 2, 0);
+  assert.equal(planFirstLast.changed, true);
+  assert.deepEqual(planFirstLast.mapping, { 15: 11, 11: 13, 13: 15 });
+
+  // Single workspace or self-drop is a no-op
+  assert.equal(model.computeWorkspaceReorderPlan([1], 0, 0).changed, false);
+  assert.equal(model.computeWorkspaceReorderPlan([1, 2], 1, 1).changed, false);
+
+  // Path traversal & null byte rejection for snapshot filenames
+  assert.equal(model.safeSnapshotFilename('0x1\u0000'), '');
+  assert.equal(model.safeSnapshotFilename('../0x1'), '');
+  assert.equal(model.safeSnapshotFilename(''), '');
+});

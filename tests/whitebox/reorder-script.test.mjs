@@ -23,9 +23,16 @@ test('reorder-workspaces.sh --dry-run generates two-phase Lua for 2-cycle and 3-
   assert.match(out3, /target = 1/);
   assert.match(out3, /target = 2/);
   assert.match(out3, /--- DISK ---/);
+
+  // 4-cycle permutation across monitor block 2 (IDs 11..14) + identity fixed point
+  const out4 = execFileSync(scriptPath, ['--dry-run', '11:12', '12:13', '13:14', '14:11', '15:15'], { encoding: 'utf8' });
+  assert.match(out4, /hl\.get_workspace\(11\)/);
+  assert.match(out4, /hl\.get_workspace\(14\)/);
+  assert.doesNotMatch(out4, /hl\.get_workspace\(15\)/);
+  assert.match(out4, /omarchy-minimized-from-14/);
 });
 
-test('reorder-workspaces.sh rejects malformed, out-of-range, duplicate, and empty mappings', () => {
+test('reorder-workspaces.sh rejects malformed, out-of-range, duplicate, injection, and empty mappings', () => {
   const invalidInputs = [
     ['--dry-run'],
     ['--dry-run', '../bad:1'],
@@ -33,6 +40,9 @@ test('reorder-workspaces.sh rejects malformed, out-of-range, duplicate, and empt
     ['--dry-run', '1:0'],
     ['--dry-run', '1:2', '3:2'],
     ['--dry-run', '1:2', '1:3'],
+    ['--dry-run', '1:2;id'],
+    ['--dry-run', '$(whoami):1'],
+    ['--dry-run', '1:2\n3:4'],
     ['--dry-run', 'foo']
   ];
 

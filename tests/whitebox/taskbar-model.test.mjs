@@ -182,3 +182,46 @@ test("normalizeWorkspaceNames and serializeTaskbarConfig preserve fields safely"
   });
 });
 
+test("isolation handles invalid activeWorkspaceId, untagged minimized windows, and non-entry windows", () => {
+  const windows = [
+    { key: "firefox", hasEntry: true, workspaceId: 1, minimized: false, minimizedFrom: -1, activated: false, urgent: false },
+    { key: "calc", hasEntry: false, workspaceId: -1, minimized: true, minimizedFrom: -1, activated: false, urgent: false },
+    { key: "ghostty", hasEntry: false, workspaceId: 1, minimized: false, minimizedFrom: -1, activated: false, urgent: false },
+  ];
+
+  // activeWorkspaceId <= 0 excludes all isolated windows, keeping only pinned items
+  const invalidWs = TaskbarModel.buildTaskbarItems(["firefox"], windows, -1, true);
+  assert.equal(invalidWs.length, 1);
+  assert.equal(invalidWs[0].key, "firefox");
+  assert.equal(invalidWs[0].windows.length, 0);
+  assert.equal(invalidWs[0].otherWindows.length, 1);
+
+  // Untagged minimized window still attaches when workspaceId >= 1; non-entry unminimized window is excluded
+  const validWs = TaskbarModel.buildTaskbarItems([], windows, 1, true);
+  assert.deepEqual(validWs.map((item) => item.key), ["firefox", "calc"]);
+
+  assert.equal(TaskbarModel.minimizedFromWorkspace(["omarchy-minimized-from-0", "omarchy-minimized-from--5", "omarchy-minimized-from-7"]), 7);
+  assert.equal(TaskbarModel.minimizedFromWorkspace(null), -1);
+});
+
+test("malformed inputs and XSS/control-char payloads are neutralized cleanly across helpers", () => {
+  assert.deepEqual(TaskbarModel.buildTaskbarItems(null, "not-array", 1, true), []);
+  assert.deepEqual(TaskbarModel.normalizeWorkspaceNames(null), {});
+  assert.deepEqual(TaskbarModel.normalizeWorkspaceNames(["not", "an", "object"]), {});
+  assert.deepEqual(TaskbarModel.claimingEntryId("", null), "");
+
+  const dirty = "\u0000<b>Title\u0007</b>\r\n";
+  const safe = TaskbarModel.sanitizeTooltipText(dirty);
+  assert.equal(safe, "\u2039b\u203aTitle \u2039/b\u203a");
+
+  assert.equal(TaskbarModel.movePin(["a", "b"], "missing", 1).length, 2);
+  assert.deepEqual(TaskbarModel.movePin(["a", "b"], "a", 0), ["a", "b"]);
+  assert.deepEqual(TaskbarModel.movePin(["a", "b"], "b", 5), ["a", "b"]);
+
+  const minimalJson = JSON.parse(TaskbarModel.serializeTaskbarConfig(["firefox"], "", "invalid", {}));
+  assert.deepEqual(minimalJson, { pinned: ["firefox"] });
+
+  const gray = TaskbarModel.pickWallpaperAccent("0,0: (250,250,250) #FAFAFA srgb(98%,98%,98%)", "#336699");
+  assert.equal(TaskbarModel.isValidHexColor(gray), true);
+});
+
