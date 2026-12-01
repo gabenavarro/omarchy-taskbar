@@ -1481,7 +1481,7 @@ Item {
                     surface.selectedWindows,
                     Math.max(200, gridArea.width),
                     Math.max(160, gridArea.height),
-                    Style.space(18),
+                    Style.space(32),
                     Style.space(32),
                     Style.space(16),
                     Style.space(16)
@@ -1510,6 +1510,7 @@ Item {
                   y: modelData ? modelData.y : 0
                   width: modelData ? modelData.width : 180
                   height: modelData ? modelData.height : 130
+                  z: (isHovered || isSelected) ? 5 : 1
 
                     Rectangle {
                       id: cardFrame
@@ -1522,7 +1523,9 @@ Item {
                       border.color: (isHovered || isSelected)
                         ? root.effectiveAccentColor
                         : Util.alpha(Commons.Color.popups.border, 0.6)
-                      scale: (!isBeingDragged && (isHovered || isSelected)) ? 1.015 : 1.0
+                      scale: (!isBeingDragged && (isHovered || isSelected))
+                        ? TaskViewModel.computeHoverScale(winCard.width, winCard.height, Style.space(6), 1.015)
+                        : 1.0
                       opacity: isBeingDragged ? 0.35 : 1.0
 
                       Behavior on scale {

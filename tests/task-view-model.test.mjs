@@ -388,3 +388,23 @@ test('safeSnapshotFilename and pruneSnapshotCache enforce address safety and LRU
   assert.deepEqual(Object.keys(pruned.kept).sort(), ['0x2', '0x3']);
   assert.deepEqual(pruned.removed.sort(), ['0x1.jpg', '0xdead.jpg']);
 });
+
+test('computeHoverScale caps small cards and bounds per-side pixel overhang on large cards', () => {
+  // Small card caps at maxScale (1.015)
+  assert.equal(model.computeHoverScale(300, 200, 6, 1.015), 1.015);
+
+  // Wide card (1600x900) bounds overhang per side to <= 6px
+  const wideScale = model.computeHoverScale(1600, 900, 6, 1.015);
+  assert.ok(wideScale > 1.0 && wideScale < 1.015);
+  assert.ok((1600 * (wideScale - 1)) / 2 <= 6 + 1e-9);
+
+  // Panoramic ultrawide card (3100x880) bounds overhang per side to <= 6px
+  const ultraScale = model.computeHoverScale(3100, 880, 6, 1.015);
+  assert.ok(ultraScale > 1.0 && ultraScale < wideScale);
+  assert.ok((3100 * (ultraScale - 1)) / 2 <= 6 + 1e-9);
+
+  // Degenerate inputs safely return 1.0
+  assert.equal(model.computeHoverScale(0, 0, 6, 1.015), 1.0);
+  assert.equal(model.computeHoverScale(800, 600, 0, 1.015), 1.0);
+  assert.equal(model.computeHoverScale(800, 600, 6, 1.0), 1.0);
+});
