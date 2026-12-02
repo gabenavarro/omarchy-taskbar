@@ -277,6 +277,22 @@ Item {
         && width === expectedWidth && height === expectedHeight
         && !!targetMonitor && (!(Number(targetMonitor.scale) > 0) || Math.round(devicePixelRatio * 120) === Math.round(targetMonitor.scale * 120))
       property bool contentRevealed: false
+      property bool focusPrimed: false
+
+      Timer {
+        id: focusPrimeTimer
+        interval: 75
+        repeat: false
+        onTriggered: if (root.opened) surface.focusPrimed = true
+      }
+
+      function beginFocusPrime() {
+        if (root.opened && surface.isPrimaryInput && surface.backingWindowVisible) {
+          focusPrimeTimer.restart()
+        }
+      }
+
+      onBackingWindowVisibleChanged: beginFocusPrime()
 
       onContentReadyChanged: {
         contentRevealed = false
@@ -302,7 +318,11 @@ Item {
       exclusionMode: ExclusionMode.Ignore
       WlrLayershell.namespace: "omarchy-taskbar-taskview"
       WlrLayershell.layer: WlrLayer.Overlay
-      WlrLayershell.keyboardFocus: (root.opened && isPrimaryInput) ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+      WlrLayershell.keyboardFocus: !root.opened
+        ? WlrKeyboardFocus.None
+        : (isPrimaryInput
+            ? (focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
+            : WlrKeyboardFocus.OnDemand)
 
       CompositorBackend {
         id: backend
@@ -550,6 +570,8 @@ Item {
         }
         function onOpenedChanged() {
           if (root.opened) {
+            surface.focusPrimed = false
+            surface.beginFocusPrime()
             surface.clearDrag()
             surface.clearWsDrag()
             surface.renamingWorkspaceId = -1
@@ -562,6 +584,8 @@ Item {
               Qt.callLater(function() { keyCatcher.forceActiveFocus() })
             }
           } else {
+            focusPrimeTimer.stop()
+            surface.focusPrimed = false
             wsHoverTimer.stop()
             surface.clearDrag()
             surface.clearWsDrag()
@@ -574,6 +598,7 @@ Item {
         target: surface
         function onIsPrimaryInputChanged() {
           if (root.opened && surface.isPrimaryInput) {
+            if (!surface.focusPrimed) surface.beginFocusPrime()
             Qt.callLater(function() { keyCatcher.forceActiveFocus() })
           }
         }
@@ -634,16 +659,10 @@ Item {
           }
         }
 
-        // Clicking empty backdrop dismisses Task View (and focuses monitor on secondary screen first)
+        // Clicking empty backdrop dismisses Task View
         MouseArea {
           anchors.fill: parent
           acceptedButtons: Qt.LeftButton | Qt.RightButton
-          hoverEnabled: true
-          onEntered: {
-            if (root.opened && root.activeMonitorName !== surface.monitorName) {
-              root.activeMonitorName = surface.monitorName
-            }
-          }
           onClicked: {
             if (surface.renamingWorkspaceId >= 1) surface.commitRename()
             else root.close()

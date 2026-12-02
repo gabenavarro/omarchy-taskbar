@@ -585,9 +585,28 @@ ShellRoot {
         exclusionMode: ExclusionMode.Ignore
         WlrLayershell.namespace: "omarchy-taskbar-taskview"
         WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.keyboardFocus: (root.taskViewOpened && (backend.focusedMonitorName === "" || backend.focusedMonitorName === screenScope.monitorName))
-          ? WlrKeyboardFocus.Exclusive
-          : WlrKeyboardFocus.None
+        property bool focusPrimed: false
+        readonly property bool isPrimaryInput: backend.focusedMonitorName === "" || backend.focusedMonitorName === screenScope.monitorName
+        WlrLayershell.keyboardFocus: !root.taskViewOpened
+          ? WlrKeyboardFocus.None
+          : (taskViewWin.isPrimaryInput
+              ? (taskViewWin.focusPrimed ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.Exclusive)
+              : WlrKeyboardFocus.OnDemand)
+
+        Timer {
+          id: tvFocusPrimeTimer
+          interval: 75
+          repeat: false
+          onTriggered: if (root.taskViewOpened) taskViewWin.focusPrimed = true
+        }
+
+        function beginFocusPrime() {
+          if (root.taskViewOpened && taskViewWin.isPrimaryInput && taskViewWin.backingWindowVisible) {
+            tvFocusPrimeTimer.restart()
+          }
+        }
+
+        onBackingWindowVisibleChanged: beginFocusPrime()
 
         property int selectedWorkspaceId: -1
         property int selectedWindowIndex: 0
@@ -619,10 +638,15 @@ ShellRoot {
 
         onVisibleChanged: {
           if (visible) {
+            focusPrimed = false
+            beginFocusPrime()
             backend.refreshAll()
             selectedWorkspaceId = backend.activeWorkspaceId
             selectedWindowIndex = 0
             Qt.callLater(function() { standaloneKeyCatcher.forceActiveFocus() })
+          } else {
+            tvFocusPrimeTimer.stop()
+            focusPrimed = false
           }
         }
 
