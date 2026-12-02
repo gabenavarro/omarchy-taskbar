@@ -136,7 +136,7 @@ function clampPlainText(value, maxLen) {
     .replace(/\s+/g, " ")
     .trim()
   if (cleaned.length <= limit) return cleaned
-  return cleaned.slice(0, Math.max(1, limit - 1)).trimEnd() + "\u2026"
+  return cleaned.slice(0, Math.max(1, limit - 1)).replace(/\s+$/, "") + "\u2026"
 }
 
 // Neutralizes markup-shaped input before passing dynamic strings into shared

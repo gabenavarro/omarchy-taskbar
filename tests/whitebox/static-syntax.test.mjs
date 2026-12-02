@@ -31,6 +31,15 @@ test('all model JS files pass node --check syntax verification', () => {
   assert.ok(jsFiles.length >= 3);
   for (const file of jsFiles) {
     execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+    const content = fs.readFileSync(file, 'utf8');
+    const relFile = path.relative(repoDir, file);
+    for (const method of ['.trimEnd(', '.trimStart(', '.replaceAll(']) {
+      assert.equal(
+        content.includes(method),
+        false,
+        `${relFile} must avoid QJSEngine-incompatible ${method} calls`
+      );
+    }
   }
 });
 
@@ -93,6 +102,14 @@ test('all QML files resolve relative imports/URLs cleanly and enforce architectu
       false,
       `${relFile} must not declare 'required property int index' inside a Variants delegate`
     );
+
+    if (relFile === 'src/ui/TaskViewOverlay.qml' || relFile === 'src/StandaloneShell.qml') {
+      assert.equal(
+        content.includes('WlrKeyboardFocus.OnDemand'),
+        true,
+        `${relFile} must settle overlay keyboardFocus to WlrKeyboardFocus.OnDemand so bar clicks remain interactive`
+      );
+    }
   }
 });
 
