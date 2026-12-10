@@ -558,6 +558,8 @@ BarWidget {
     property bool concealed: false
     property int heldButtons: Qt.NoButton
     property var registeredBar: null
+    // Bar.qml only shows a tooltip while its target reports tooltipHovered
+    property bool tooltipHovered: false
 
     function syncClickRegistration() {
       if (registeredBar && registeredBar.unregisterClickTarget) {
@@ -578,7 +580,10 @@ BarWidget {
     }
 
     onVisibleChanged: {
-      if (!visible && root.bar) root.bar.hideTooltip(taskViewButton)
+      if (!visible) {
+        tooltipHovered = false
+        if (root.bar) root.bar.hideTooltip(taskViewButton)
+      }
       syncClickRegistration()
     }
     Component.onCompleted: syncClickRegistration()
@@ -671,6 +676,7 @@ BarWidget {
     HoverHandler {
       id: taskViewHover
       onHoveredChanged: {
+        taskViewButton.tooltipHovered = hovered
         if (!root.bar) return
         if (hovered) root.bar.showTooltip(taskViewButton, TaskbarModel.sanitizeTooltipText("Task View (Super+Tab)"))
         else root.bar.hideTooltip(taskViewButton)
@@ -747,6 +753,8 @@ BarWidget {
     property int heldButtons: Qt.NoButton
     property var registeredBar: null
     property real launchPulse: 1
+    // Bar.qml only shows a tooltip while its target reports tooltipHovered
+    property bool tooltipHovered: false
 
     function syncClickRegistration() {
       if (registeredBar && registeredBar.unregisterClickTarget) registeredBar.unregisterClickTarget(slot)
@@ -763,7 +771,10 @@ BarWidget {
     }
 
     onVisibleChanged: {
-      if (!visible && root.bar) root.bar.hideTooltip(slot)
+      if (!visible) {
+        tooltipHovered = false
+        if (root.bar) root.bar.hideTooltip(slot)
+      }
     }
     Component.onCompleted: syncClickRegistration()
     Component.onDestruction: {
@@ -907,6 +918,7 @@ BarWidget {
     HoverHandler {
       id: slotHover
       onHoveredChanged: {
+        slot.tooltipHovered = hovered
         if (hovered) {
           if (slot.isRunning && root.showHoverPreviews) {
             root.scheduleHoverPreview(slot.key, slot)

@@ -113,6 +113,24 @@ test('all QML files resolve relative imports/URLs cleanly and enforce architectu
   }
 });
 
+test('BarWidget tooltip targets expose tooltipHovered before calling bar.showTooltip', () => {
+  const content = fs.readFileSync(path.join(repoDir, 'src/ui/BarWidget.qml'), 'utf8');
+  for (const [target, handler] of [['taskViewButton', 'taskViewHover'], ['slot', 'slotHover']]) {
+    const start = content.indexOf(`id: ${handler}`);
+    assert.ok(start >= 0, `missing HoverHandler ${handler}`);
+    const body = content.slice(start, content.indexOf('MouseArea', start));
+    const assign = body.indexOf(`${target}.tooltipHovered = hovered`);
+    const show = body.indexOf(`showTooltip(${target},`);
+    assert.ok(assign >= 0, `${handler} must set ${target}.tooltipHovered`);
+    assert.ok(show > assign, `${handler} must set ${target}.tooltipHovered before showTooltip()`);
+  }
+  assert.equal(
+    content.match(/^\s*property bool tooltipHovered: false$/gm)?.length,
+    2,
+    'taskViewButton and TaskbarSlot must both declare tooltipHovered'
+  );
+});
+
 test('all shell scripts and AUR packaging scripts pass bash -n syntax validation', () => {
   const shellScripts = [
     path.join(repoDir, 'bin/omarchy-taskbar'),
